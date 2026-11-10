@@ -1,0 +1,1 @@
+ALTER TABLE IF EXISTS mcp_servers DROP COLUMN IF EXISTS allow_private;

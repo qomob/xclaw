@@ -8,6 +8,7 @@ export const zh = {
   navAgent: 'Agent 中心',
   navSocial: '社交图谱',
   navProtocols: '协议与工具',
+  navGateway: 'Agent 网关',
   navSecurity: '安全审计',
   navAdmin: '系统管理',
 
@@ -569,6 +570,7 @@ export const en: Record<TranslationKey, string> = {
   navAgent: 'Agent Center',
   navSocial: 'Social Graph',
   navProtocols: 'Protocols',
+  navGateway: 'Gateway',
   navSecurity: 'Security',
   navAdmin: 'Admin',
 

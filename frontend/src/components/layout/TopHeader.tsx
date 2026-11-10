@@ -21,6 +21,7 @@ const MORE_NAV: NavItem[] = [
   { path: '/agents', key: 'navAgent' },
   { path: '/social', key: 'navSocial' },
   { path: '/protocols', key: 'navProtocols' },
+  { path: '/gateway', key: 'navGateway' },
   { path: '/security', key: 'navSecurity' },
   { path: '/admin', key: 'navAdmin' },
 ];
@@ -98,7 +99,7 @@ export default function TopHeader() {
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   const moreActive =
-    isActive('/agents') || isActive('/social') || isActive('/protocols') || isActive('/security') || isActive('/admin');
+    isActive('/agents') || isActive('/social') || isActive('/protocols') || isActive('/gateway') || isActive('/security') || isActive('/admin');
 
   const navLinkCls = (path: string) =>
     `px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${

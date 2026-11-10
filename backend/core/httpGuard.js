@@ -61,9 +61,10 @@ async function resolveAndGuard(hostname) {
  * @param {string} url
  * @param {object} [options] fetch options
  * @param {number} [timeoutMs=10000]
+ * @param {object} [guardOptions] { allowPrivate: boolean } —— 仅自托管/本地 MCP 场景显式开启
  * @returns {Promise<Response>}
  */
-export async function safeFetch(url, options = {}, timeoutMs = 10000) {
+export async function safeFetch(url, options = {}, timeoutMs = 10000, guardOptions = {}) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -74,7 +75,13 @@ export async function safeFetch(url, options = {}, timeoutMs = 10000) {
     throw new Error('Only http(s) URLs are allowed');
   }
 
-  await resolveAndGuard(parsed.hostname);
+  // 默认仍然阻断私网/回环；只有管理员显式把某个 MCP Server 标记为
+  // allow_private 时才放行，用于本地桌面/内网部署。
+  if (!guardOptions.allowPrivate) {
+    await resolveAndGuard(parsed.hostname);
+  } else {
+    logger.warn('[httpGuard] Private endpoint explicitly allowed', { host: parsed.hostname });
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

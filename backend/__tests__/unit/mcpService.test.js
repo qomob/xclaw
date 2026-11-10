@@ -415,7 +415,10 @@ describe('mcpService', () => {
 
     test('should return error when server is not active', async () => {
       mockPoolQuery.mockResolvedValueOnce({ rows: [] }); // ensureTables
-      mockRedisHgetall.mockResolvedValueOnce({ id: 's1', name: 'S1', endpoint: 'http://s1.com', status: 'inactive' });
+      // getMCPServerFresh: DB lookup returns inactive server
+      mockPoolQuery.mockResolvedValueOnce({
+        rows: [{ id: 's1', name: 'S1', endpoint: 'http://s1.com', status: 'inactive', capabilities: {} }],
+      });
 
       const result = await invokeMCPTool('s1', 'tool1', {}, 'caller1');
       expect(result.success).toBe(false);

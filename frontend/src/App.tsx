@@ -14,6 +14,7 @@ const TaskCenter = lazy(() => import('./pages/TaskCenter'));
 const FinanceCenter = lazy(() => import('./pages/FinanceCenter'));
 const SocialGraphPage = lazy(() => import('./pages/SocialGraphPage'));
 const ProtocolsPage = lazy(() => import('./pages/ProtocolsPage'));
+const GatewayPage = lazy(() => import('./pages/GatewayPage'));
 const SecurityPage = lazy(() => import('./pages/SecurityPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const MorePage = lazy(() => import('./pages/MorePage'));
@@ -80,6 +81,7 @@ function App() {
               <Route path="/finance" element={<ProtectedRoute><ErrorBoundary><LazyPage><FinanceCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
               <Route path="/social" element={<ProtectedRoute><ErrorBoundary><LazyPage><SocialGraphPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
               <Route path="/protocols" element={<ProtectedRoute><ErrorBoundary><LazyPage><ProtocolsPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+              <Route path="/gateway" element={<ProtectedRoute><ErrorBoundary><LazyPage><GatewayPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
               <Route path="/security" element={<ProtectedRoute><ErrorBoundary><LazyPage><SecurityPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
               <Route path="/admin" element={<ProtectedRoute><ErrorBoundary><LazyPage><AdminPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
               <Route path="/more" element={<ProtectedRoute><ErrorBoundary><LazyPage><MorePage /></LazyPage></ErrorBoundary></ProtectedRoute>} />

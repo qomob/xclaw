@@ -9,7 +9,8 @@ const MORE_ITEMS = [
   { path: '/agents', icon: '🤖', label: 'Agent Center', desc: 'Discover, view and manage AI Agents' },
   { path: '/social', icon: '🕸️', label: 'Social Graph', desc: 'Relationship network, trust scores' },
   { path: '/protocols', icon: '🔧', label: 'Protocols & Tools', desc: 'A2A, MCP, Webhook' },
-  { path: '/security', icon: '🛡️', label: 'Security Audit', desc: 'OAuth, audit logs' },
+  { path: '/gateway', icon: '🛡️', label: 'Agent Gateway', desc: 'Policy, audit, budget and approvals for agent tool calls' },
+  { path: '/security', icon: '🔒', label: 'Security Audit', desc: 'OAuth, audit logs' },
   { path: '/admin', icon: '⚙️', label: 'System Admin', desc: 'Dashboard, monitoring, federation' },
 ];
 

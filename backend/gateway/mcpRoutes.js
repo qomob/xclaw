@@ -27,7 +27,7 @@ function validateUUIDParam(paramName) {
 // POST /v1/mcp/servers/register — 注册外部 MCP Server
 // ============================================
 router.post('/v1/mcp/servers/register', async (req, res) => {
-  const { name, endpoint, description, capabilities, auth_type, auth_config } = req.body;
+  const { name, endpoint, description, capabilities, auth_type, auth_config, allow_private } = req.body;
 
   if (!name || !endpoint) {
     return res.status(400).json({ success: false, error: 'name and endpoint are required' });
@@ -35,7 +35,7 @@ router.post('/v1/mcp/servers/register', async (req, res) => {
 
   const registeredBy = req.agentId || null;
   const result = await mcpService.registerMCPServer(
-    { name, endpoint, description, capabilities, auth_type, auth_config },
+    { name, endpoint, description, capabilities, auth_type, auth_config, allow_private: allow_private === true },
     registeredBy
   );
 

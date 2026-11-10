@@ -27,12 +27,14 @@ async function ensureTables() {
       capabilities JSONB DEFAULT '{}',
       auth_type VARCHAR(50) DEFAULT 'none',
       auth_config JSONB DEFAULT '{}',
+      allow_private BOOLEAN DEFAULT FALSE,
       status VARCHAR(50) DEFAULT 'active',
       last_health_check TIMESTAMP,
       registered_by UUID,
       created_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW()
     );
+    ALTER TABLE mcp_servers ADD COLUMN IF NOT EXISTS allow_private BOOLEAN DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS mcp_invocation_logs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       server_id UUID REFERENCES mcp_servers(id),
@@ -147,8 +149,8 @@ export async function registerMCPServer(serverData, registeredBy) {
     }
 
     const result = await pg.query(
-      `INSERT INTO mcp_servers (name, endpoint, description, capabilities, auth_type, auth_config, registered_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO mcp_servers (name, endpoint, description, capabilities, auth_type, auth_config, allow_private, registered_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
       [
         serverData.name,
@@ -157,6 +159,7 @@ export async function registerMCPServer(serverData, registeredBy) {
         JSON.stringify(serverData.capabilities || {}),
         serverData.auth_type || 'none',
         JSON.stringify(serverData.auth_config || {}),
+        serverData.allow_private === true,
         registeredBy || null,
       ]
     );
@@ -170,6 +173,8 @@ export async function registerMCPServer(serverData, registeredBy) {
       'name', server.name,
       'endpoint', server.endpoint,
       'status', server.status,
+      'auth_type', server.auth_type || 'none',
+      'allow_private', server.allow_private === true ? 'true' : 'false',
       'capabilities', JSON.stringify(server.capabilities || {})
     );
     await redis.sadd('mcp:servers:active', server.id);
@@ -220,12 +225,33 @@ export async function getMCPServer(serverId) {
       'name', server.name,
       'endpoint', server.endpoint,
       'status', server.status,
+      'auth_type', server.auth_type || 'none',
+      'allow_private', server.allow_private === true ? 'true' : 'false',
       'capabilities', JSON.stringify(server.capabilities || {})
     );
 
     return formatResponse(true, server);
   } catch (error) {
     logger.error('[MCP] getMCPServer error:', error);
+    return formatResponse(false, null, error.message);
+  }
+}
+
+// ============================================
+// 直接从数据库读取 MCP Server（跳过 Redis 缓存）
+// 网关调用必须拿到 auth_config；缓存中不保存密钥，因此不能走缓存路径。
+// ============================================
+export async function getMCPServerFresh(serverId) {
+  try {
+    await ensureTables();
+    const pg = getPostgres();
+    const { rows } = await pg.query('SELECT * FROM mcp_servers WHERE id = $1', [serverId]);
+    if (rows.length === 0) {
+      return formatResponse(false, null, 'MCP Server not found');
+    }
+    return formatResponse(true, rows[0]);
+  } catch (error) {
+    logger.error('[MCP] getMCPServerFresh error:', error);
     return formatResponse(false, null, error.message);
   }
 }
@@ -334,28 +360,45 @@ export async function discoverMCPServers(capabilities, limit = 10) {
 }
 
 // ============================================
-// 调用外部 MCP Server 的工具
+// 日志脱敏：工具参数里的 token/密码不应落库
 // ============================================
-export async function invokeMCPTool(serverId, toolName, params, callerId) {
+const SECRET_KEY = /(token|secret|password|passwd|authorization|api[_-]?key|apikey|cookie|credential|private[_-]?key)/i;
+
+function redactForLog(value, depth = 0) {
+  if (depth > 6) return '[TRUNCATED]';
+  if (Array.isArray(value)) return value.map(v => redactForLog(v, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = SECRET_KEY.test(key) ? '[REDACTED]' : redactForLog(val, depth + 1);
+    }
+    return out;
+  }
+  if (typeof value === 'string' && value.length > 2000) {
+    return `${value.slice(0, 2000)}…[TRUNCATED]`;
+  }
+  return value;
+}
+
+// ============================================
+// 调用一个已加载的 MCP Server 的工具（不查缓存/DB，供网关复用）
+// ============================================
+export async function invokeMCPServer(server, toolName, params, callerId) {
   const startTime = Date.now();
-  let server = null;
 
   try {
     await ensureTables();
     const pg = getPostgres();
 
-    // 1. Find server info
-    const serverResult = await getMCPServer(serverId);
-    if (!serverResult.success) {
+    if (!server) {
       return formatResponse(false, null, 'MCP Server not found');
     }
-    server = serverResult.data;
 
     if (server.status !== 'active') {
       return formatResponse(false, null, 'MCP Server is not active');
     }
 
-    // 2. Construct JSON-RPC 2.0 request
+    // 1. Construct JSON-RPC 2.0 request
     const rpcRequest = {
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -366,13 +409,13 @@ export async function invokeMCPTool(serverId, toolName, params, callerId) {
       id: nextRpcId(),
     };
 
-    // 3. Send to server endpoint
+    // 2. Send to server endpoint
     const headers = buildAuthHeaders(server);
     const response = await safeFetch(server.endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(rpcRequest),
-    }, 30000);
+    }, 30000, { allowPrivate: server.allow_private === true });
 
     const durationMs = Date.now() - startTime;
     const responseBody = await response.json();
@@ -387,16 +430,16 @@ export async function invokeMCPTool(serverId, toolName, params, callerId) {
       resultData = responseBody.error || { message: `HTTP ${response.status}` };
     }
 
-    // 4. Log invocation
+    // 3. Log invocation
     try {
       await pg.query(
         `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
-          serverId,
+          server.id,
           toolName,
-          JSON.stringify(params || {}),
-          JSON.stringify(resultData),
+          JSON.stringify(redactForLog(params || {})),
+          JSON.stringify(redactForLog(resultData)),
           invocationStatus,
           callerId || null,
           durationMs,
@@ -406,12 +449,11 @@ export async function invokeMCPTool(serverId, toolName, params, callerId) {
       logger.warn('[MCP] Failed to log invocation:', logErr.message);
     }
 
-    // 5. Return result
+    // 4. Return result
     if (invocationStatus === 'success') {
       return formatResponse(true, { result: resultData, duration_ms: durationMs });
-    } else {
-      return formatResponse(false, null, typeof resultData === 'string' ? resultData : resultData.message || 'Tool invocation failed');
     }
+    return formatResponse(false, null, typeof resultData === 'string' ? resultData : resultData.message || 'Tool invocation failed');
   } catch (error) {
     const durationMs = Date.now() - startTime;
 
@@ -422,37 +464,47 @@ export async function invokeMCPTool(serverId, toolName, params, callerId) {
         `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
-          serverId,
+          server?.id || null,
           toolName,
-          JSON.stringify(params || {}),
+          JSON.stringify(redactForLog(params || {})),
           JSON.stringify({ error: error.message }),
           'error',
           callerId || null,
           durationMs,
         ]
       );
-    } catch (logErr) {
+    } catch (_logErr) {
       // Ignore log errors
     }
 
-    logger.error('[MCP] invokeMCPTool error:', error);
+    logger.error('[MCP] invokeMCPServer error:', error);
     return formatResponse(false, null, error.message);
   }
 }
 
 // ============================================
-// 获取 MCP Server 的工具列表
+// 调用外部 MCP Server 的工具
 // ============================================
-export async function listMCPServerTools(serverId) {
+export async function invokeMCPTool(serverId, toolName, params, callerId) {
+  // 1. Find server info（fresh：缓存不含 auth_config，带认证的 Server 必须回源）
+  const serverResult = await getMCPServerFresh(serverId);
+  if (!serverResult.success) {
+    return formatResponse(false, null, 'MCP Server not found');
+  }
+
+  return invokeMCPServer(serverResult.data, toolName, params, callerId);
+}
+
+// ============================================
+// 列出一个已加载 MCP Server 的工具（不查缓存/DB，供网关复用）
+// ============================================
+export async function listToolsForServer(server) {
   try {
     await ensureTables();
 
-    const serverResult = await getMCPServer(serverId);
-    if (!serverResult.success) {
+    if (!server) {
       return formatResponse(false, null, 'MCP Server not found');
     }
-
-    const server = serverResult.data;
 
     const rpcRequest = {
       jsonrpc: '2.0',
@@ -465,7 +517,7 @@ export async function listMCPServerTools(serverId) {
       method: 'POST',
       headers,
       body: JSON.stringify(rpcRequest),
-    }, 15000);
+    }, 15000, { allowPrivate: server.allow_private === true });
 
     const responseBody = await response.json();
 
@@ -476,9 +528,21 @@ export async function listMCPServerTools(serverId) {
     const tools = responseBody.result?.tools || [];
     return formatResponse(true, tools);
   } catch (error) {
-    logger.error('[MCP] listMCPServerTools error:', error);
+    logger.error('[MCP] listToolsForServer error:', error);
     return formatResponse(false, null, error.message);
   }
+}
+
+// ============================================
+// 获取 MCP Server 的工具列表
+// ============================================
+export async function listMCPServerTools(serverId) {
+  const serverResult = await getMCPServerFresh(serverId);
+  if (!serverResult.success) {
+    return formatResponse(false, null, 'MCP Server not found');
+  }
+
+  return listToolsForServer(serverResult.data);
 }
 
 // ============================================
@@ -665,7 +729,7 @@ export async function checkMCPServerHealth(serverId) {
   try {
     await ensureTables();
 
-    const serverResult = await getMCPServer(serverId);
+    const serverResult = await getMCPServerFresh(serverId);
     if (!serverResult.success) {
       return formatResponse(false, null, 'MCP Server not found');
     }
@@ -686,7 +750,7 @@ export async function checkMCPServerHealth(serverId) {
         method: 'POST',
         headers,
         body: JSON.stringify(rpcRequest),
-      }, 10000);
+      }, 10000, { allowPrivate: server.allow_private === true });
       responseStatus = response.status;
       healthy = response.ok;
     } catch (fetchErr) {

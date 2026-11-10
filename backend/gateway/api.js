@@ -2723,6 +2723,12 @@ import mcpRoutes from './mcpRoutes.js';
 router.use(mcpRoutes);
 
 // ============================================
+// Agent/MCP Gateway（控制平面）
+// ============================================
+import gatewayRoutes from './gatewayRoutes.js';
+router.use(gatewayRoutes);
+
+// ============================================
 // A2A 协议路由 (Phase 11)
 // ============================================
 import a2aRoutes from './a2aRoutes.js';

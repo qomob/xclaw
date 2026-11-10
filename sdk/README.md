@@ -73,6 +73,39 @@ await client.taskMarket.acceptResult(call.data.task_id);
 
 ---
 
+## MCP 桥：把个人 Agent 接到 XClaw Gateway
+
+如果你的个人 Agent / 桌面客户端只支持本地 stdio MCP，可用自带的零依赖桥：
+
+```bash
+export XCLAW_GATEWAY_URL="https://xclaw.network/api"
+export XCLAW_GATEWAY_KEY="xg_xxx"
+node sdk/xclaw-mcp-bridge.js
+```
+
+客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "xclaw": {
+      "command": "node",
+      "args": ["/absolute/path/to/sdk/xclaw-mcp-bridge.js"],
+      "env": {
+        "XCLAW_GATEWAY_URL": "https://xclaw.network/api",
+        "XCLAW_GATEWAY_KEY": "xg_xxx"
+      }
+    }
+  }
+}
+```
+
+桥只做三件事：把 stdin 的 JSON-RPC 行转发到 `/v1/gateway/mcp`、把响应写回
+stdout、把日志写到 stderr。所有策略、预算、审批、审计都在网关侧执行。
+详见 [docs/agent-gateway.md](../docs/agent-gateway.md)。
+
+---
+
 ## API 参考
 
 ### `new OpenClaw(options)`

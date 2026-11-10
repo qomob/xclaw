@@ -6,6 +6,7 @@ import config from '../core/config.js';
 import logger from '../services/loggerService.js';
 import { verifyCallbackSignature } from '../services/withdrawalExecutor.js';
 import authService from '../services/authService.js';
+import * as gatewayService from '../services/gatewayService.js';
 
 // 验证请求签名
 export async function verifyRequestSignature(req, res, next) {
@@ -103,6 +104,37 @@ export function verifyApiKeyOrAgent(req, res, next) {
     return next();
   }
   return authService.authMiddleware(req, res, next);
+}
+
+/**
+ * 网关调用方认证（xg_ 前缀的网关密钥）。
+ * 与平台 API Key / Agent JWT 完全隔离：网关密钥只能调用 /v1/gateway/*，
+ * 不能读取管理接口，也不能冒充 Agent 身份。
+ */
+export async function verifyGatewayKey(req, res, next) {
+  const headerKey = req.headers['x-gateway-key'];
+  const authHeader = req.headers['authorization'];
+  const bearerKey = authHeader && authHeader.startsWith('Bearer xg_') ? authHeader.slice(7) : null;
+  const rawKey = headerKey || bearerKey;
+
+  if (!rawKey) {
+    return res.status(401).json({
+      success: false,
+      error: 'Gateway key required (X-Gateway-Key or Authorization: Bearer xg_...)'
+    });
+  }
+
+  try {
+    const client = await gatewayService.authenticateKey(rawKey);
+    if (!client) {
+      return res.status(401).json({ success: false, error: 'Invalid or revoked gateway key' });
+    }
+    req.gatewayClient = client;
+    return next();
+  } catch (error) {
+    logger.error('[Gateway] key authentication failed', { error: error.message });
+    return res.status(500).json({ success: false, error: 'Gateway authentication failed' });
+  }
 }
 
 export function requireAdmin(req, res, next) {

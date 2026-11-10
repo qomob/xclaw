@@ -7,6 +7,9 @@
   "exports": {
     ".": "./index.js"
   },
+  "bin": {
+    "xclaw-mcp-bridge": "./xclaw-mcp-bridge.js"
+  },
   "keywords": [
     "xclaw",
     "ai-agent",
@@ -29,6 +32,7 @@
   },
   "files": [
     "index.js",
+    "xclaw-mcp-bridge.js",
     "README.md",
     "LICENSE"
   ],
