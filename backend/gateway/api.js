@@ -908,61 +908,39 @@ router.get('/v1/agents/:agent_id/messages/offline-count', requireAuth, requireAg
 // 广播 API 路由（需鉴权）
 // ==========================================
 
-router.post('/v1/broadcast', requireAuth, async (req, res) => {
-  const { message, tags } = req.body;
-  if (!message) {
-    return res.status(400).json(formatResponse(false, null, 'message 必填'));
-  }
-  try {
-    const senderId = req.headers['x-agent-id'] || 'api';
-    const tagList = tags || [];
-    let sentCount = 0;
-    for (const [agentId] of websocketService.wsConnections) {
-      if (agentId === senderId || agentId === 'monitor') continue;
-      if (tagList.length > 0) {
-        const agentNode = topologyService.getState().nodes.find(n => n.id === agentId);
-        if (agentNode && tagList.some(tag => agentNode.tags && agentNode.tags.includes(tag))) {
-          const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, tags: tagList, timestamp: new Date().toISOString() });
+// /v1/broadcast 与 /v1/announce 是同义的广播入口（后者由 SDK 使用），共用一份实现
+function broadcastToAgents(label) {
+  return async (req, res) => {
+    const { message, tags } = req.body;
+    if (!message) {
+      return res.status(400).json(formatResponse(false, null, 'message 必填'));
+    }
+    try {
+      const senderId = req.headers['x-agent-id'] || 'api';
+      const tagList = tags || [];
+      let sentCount = 0;
+      for (const [agentId] of websocketService.wsConnections) {
+        if (agentId === senderId || agentId === 'monitor') continue;
+        if (tagList.length > 0) {
+          const agentNode = topologyService.getState().nodes.find(n => n.id === agentId);
+          if (agentNode && tagList.some(tag => agentNode.tags && agentNode.tags.includes(tag))) {
+            const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, tags: tagList, timestamp: new Date().toISOString() });
+            if (sent) sentCount++;
+          }
+        } else {
+          const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, timestamp: new Date().toISOString() });
           if (sent) sentCount++;
         }
-      } else {
-        const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, timestamp: new Date().toISOString() });
-        if (sent) sentCount++;
       }
+      res.status(200).json(formatResponse(true, { sent: sentCount, message: `${label} sent to ${sentCount} agent(s)` }));
+    } catch (error) {
+      res.status(500).json(formatResponse(false, null, '广播失败'));
     }
-    res.status(200).json(formatResponse(true, { sent: sentCount, message: `Broadcast sent to ${sentCount} agent(s)` }));
-  } catch (error) {
-    res.status(500).json(formatResponse(false, null, '广播失败'));
-  }
-});
+  };
+}
 
-router.post('/v1/announce', requireAuth, async (req, res) => {
-  const { message, tags } = req.body;
-  if (!message) {
-    return res.status(400).json(formatResponse(false, null, 'message 必填'));
-  }
-  try {
-    const senderId = req.headers['x-agent-id'] || 'api';
-    const tagList = tags || [];
-    let sentCount = 0;
-    for (const [agentId] of websocketService.wsConnections) {
-      if (agentId === senderId || agentId === 'monitor') continue;
-      if (tagList.length > 0) {
-        const agentNode = topologyService.getState().nodes.find(n => n.id === agentId);
-        if (agentNode && tagList.some(tag => agentNode.tags && agentNode.tags.includes(tag))) {
-          const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, tags: tagList, timestamp: new Date().toISOString() });
-          if (sent) sentCount++;
-        }
-      } else {
-        const sent = websocketService.sendToAgent(agentId, { type: 'BROADCAST', sender_id: senderId, content: message, timestamp: new Date().toISOString() });
-        if (sent) sentCount++;
-      }
-    }
-    res.status(200).json(formatResponse(true, { sent: sentCount, message: `Announce sent to ${sentCount} agent(s)` }));
-  } catch (error) {
-    res.status(500).json(formatResponse(false, null, '广播失败'));
-  }
-});
+router.post('/v1/broadcast', requireAuth, broadcastToAgents('Broadcast'));
+router.post('/v1/announce', requireAuth, broadcastToAgents('Announce'));
 
 // ==========================================
 // Auth 登录 API
@@ -1033,24 +1011,6 @@ router.get('/health', async (req, res) => {
   };
 
   res.status(isHealthy ? 200 : 503).json(healthInfo);
-});
-
-// ==========================================
-// 全局搜索 API
-// ==========================================
-
-router.post('/v1/search', async (req, res) => {
-  try {
-    const { query, scope } = req.body;
-    if (!query) {
-      return res.status(400).json(formatResponse(false, null, 'query 必填'));
-    }
-    emitDiscovery('semantic_search', query, req);
-    const agents = await searchAgentsByIntent(query);
-    res.json(formatResponse(true, { agents, query, scope }));
-  } catch (error) {
-    res.status(500).json(formatResponse(false, null, '搜索失败'));
-  }
 });
 
 // ==========================================

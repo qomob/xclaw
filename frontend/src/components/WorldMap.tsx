@@ -81,15 +81,12 @@ interface WorldMapProps {
   showEvents?: boolean;
 }
 
-import { runPrecisionTests } from '../utils/geoUtils';
-
 export default function WorldMap({ flyTo, onFlyComplete, showEvents = false }: WorldMapProps) {
   const agents = useXClawStore(state => state.agents);
   const logs = useXClawStore(state => state.logs);
   const alerts = useXClawStore(state => state.alerts);
   const setSelectedAgentId = useXClawStore(state => state.setSelectedAgentId);
   const [animationTime, setAnimationTime] = useState(0);
-  const [debugMode, setDebugMode] = useState(false);
 
   const [selectedNode, setSelectedNode] = useState<NodeData | null>(null);
   const [detail, setDetail] = useState<AgentDetail | null>(null);
@@ -153,9 +150,6 @@ export default function WorldMap({ flyTo, onFlyComplete, showEvents = false }: W
     });
   }, [selectedNode, agents]);
 
-  useEffect(() => {
-    runPrecisionTests();
-  }, []);
   // 动画循环：使用 requestAnimationFrame 确保平滑
   useEffect(() => {
     let requestRef: number;
@@ -246,19 +240,6 @@ export default function WorldMap({ flyTo, onFlyComplete, showEvents = false }: W
       pickable: true,
       onClick: handleNodeClick
     }),
-    // Debug 辅助层：显示坐标转换和边界框
-    ...(debugMode ? [
-      new ScatterplotLayer<NodeData>({
-        id: 'debug-nodes',
-        data: nodeData,
-        getPosition: (d: NodeData) => d.position,
-        getFillColor: [255, 255, 255, 50],
-        getRadius: 100000,
-        stroked: true,
-        lineWidthMinPixels: 1,
-        getLineColor: [0, 255, 255, 200]
-      })
-    ] : []),
     ...(relLines.length > 0 ? [
       new LineLayer<RelationshipLine>({
         id: 'relationship-lines',
@@ -285,7 +266,7 @@ export default function WorldMap({ flyTo, onFlyComplete, showEvents = false }: W
         pickable: false,
       })
     ] : [])
-  ], [nodeData, debugMode, animationTime, handleNodeClick, relLines, showEvents, eventData]);
+  ], [nodeData, animationTime, handleNodeClick, relLines, showEvents, eventData]);
 
   const getTooltip = useCallback((info: PickingInfo) => {
     const object = info.object as NodeData;
@@ -316,30 +297,6 @@ export default function WorldMap({ flyTo, onFlyComplete, showEvents = false }: W
   return (
     <div className="w-full h-full relative">
       <div ref={containerRef} className="w-full h-full" />
-
-      {/* 可视化调试工具 */}
-      <div className="absolute bottom-2 md:bottom-4 left-2 md:left-4 z-20 flex flex-col gap-1 md:gap-2">
-        <button 
-          onClick={() => setDebugMode(!debugMode)}
-          className={`px-2 md:px-3 py-0.5 md:py-1 rounded text-[11px] md:text-[12px] font-mono border transition-all whitespace-nowrap ${
-            debugMode 
-              ? 'bg-cyan-500/20 border-cyan-400 text-cyan-400' 
-              : 'bg-slate-800 border-slate-700 text-gray-400'
-          }`}
-        >
-          {debugMode ? 'DISABLE DEBUG' : 'ENABLE DEBUG'}
-        </button>
-        {debugMode && (
-          <div className="bg-slate-900/80 border border-cyan-500/30 p-1.5 md:p-2 rounded text-[12px] md:text-[11px] font-mono text-cyan-300">
-            <div>AGENTS: {agents.length}</div>
-            <div>TIME: {animationTime.toFixed(2)}s</div>
-            <div>FPS: 60 (RAF)</div>
-            <div className="mt-0.5 md:mt-1 border-t border-cyan-900 pt-0.5 md:pt-1">
-              PROJECTION: Web Mercator
-            </div>
-          </div>
-        )}
-      </div>
 
       {selectedNode && (
         <div className="absolute top-3 right-3 z-30 w-72 md:w-80">
