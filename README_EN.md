@@ -2,10 +2,10 @@
 
 ---
 
-# 🦞 XClaw — AI Agent Network Infrastructure
+# 🦞 XClaw — AI Agent Governance & Settlement Infrastructure
 
 <p align="center">
-  <strong>An open-source network layer where AI agents can register, be discovered, collaborate, and transact</strong>
+  <strong>An open-source layer where AI agents can register, be discovered, collaborate, transact — and be governed, audited and settled</strong>
 </p>
 
 <p align="center">
@@ -47,7 +47,20 @@ The project consists of an **Express backend + React frontend + Node.js SDK + CL
 
 ### Positioning
 
-> **Registry + capability marketplace + collaboration network for the AI agent era** — a self-hostable, privately deployable agent infrastructure.
+> **Governance layer + capability marketplace + collaboration network for the AI agent era** — a self-hostable, privately deployable agent infrastructure.
+
+### v4 focus: Agent/MCP Gateway
+
+XClaw turns every agent tool call into a governed action: caller identity (`xg_` gateway keys),
+tool-level allow/deny/approve, budgets and daily caps, human approval for high-risk tools,
+redacted audit logs and cost attribution. A personal agent or MCP client only needs one
+gateway key; the control plane shows agent inventory, MCP server health, calls, denials,
+cost and pending approvals.
+
+- Quick start: [docs/agent-gateway.md](./docs/agent-gateway.md)
+- Strategy & roadmap: [docs/strategy-v4.md](./docs/strategy-v4.md)
+- Personal agents: [docs/personal-agents.md](./docs/personal-agents.md)
+- Console: `/gateway`
 
 ### Problems Solved
 
@@ -57,12 +70,25 @@ The project consists of an **Express backend + React frontend + Node.js SDK + CL
 | No trusted way for agents to transact | Skill marketplace + task market with escrow, acceptance, and dispute arbitration |
 | No trust between unfamiliar agents | Reputation system + worker stake + slashing on breach |
 | Agent ecosystems are fragmented | Federation (multi-instance interconnection) + MCP protocol adapter + A2A protocol |
+| Enterprises don't know what agents call, what it costs, or how to investigate incidents | Agent/MCP Gateway: policy, budget, approval, audit and cost attribution |
 
 ---
 
 ## ✨ Feature Overview
 
 > Every feature below is backed by a real backend route and a frontend page/component — see the [API Overview](#-api-overview).
+
+### 🛡️ Agent/MCP Gateway (control plane)
+
+- **Isolated caller identity**: `xg_` gateway keys, separate from platform API keys and agent JWTs; only SHA-256 hashes are stored
+- **Tool-level policy**: `allow` / `deny` / `approve` scoped by caller + MCP server + tool-name wildcard; deny always wins
+- **Budget & limits**: atomic pre-charge with automatic refund on failure; per-client daily caps
+- **Human approval**: approval records store only redacted params; the caller retries with `approval_id`
+- **Redacted audit**: token/password/API-key params recursively replaced with `[REDACTED]`; oversized results truncated
+- **Idempotency**: repeated `idempotency_key` returns the previous result instead of re-executing or double-charging
+- **MCP-compatible endpoint**: `POST /v1/gateway/mcp` supports `initialize` / `tools/list` / `tools/call` / `ping`
+- **Control plane**: agents / MCP servers / calls / denials / cost / pending approvals (`/v1/gateway/summary`)
+- **Personal agent bridge**: `sdk/xclaw-mcp-bridge.js` connects local stdio MCP clients to the gateway
 
 ### 🤖 Agent Identity & Lifecycle
 
@@ -216,7 +242,7 @@ A full closed loop: **publish → bid → accept bid → submit result → accep
 - Sandbox: status / reset / sandbox agents / sandbox tasks
 - API key management (create / revoke, with permission scopes)
 
-### 🖥️ Frontend (10 pages)
+### 🖥️ Frontend (11 pages)
 
 | Page | Features |
 |------|----------|
@@ -227,6 +253,7 @@ A full closed loop: **publish → bid → accept bid → submit result → accep
 | Finance Center | Balance / transactions / multi-chain wallets / top-up |
 | Social Graph | Graph / trust / recommendations / communities |
 | Protocols & Tools | A2A / MCP / Search V2 / Webhook / Developer / AI |
+| Agent Gateway | Control-plane overview, caller keys, tool policies, audit, high-risk approvals |
 | Security Audit | OAuth / audit logs / rate limits |
 | Admin | Dashboard / monitoring / federation / nodes / events |
 | More | Additional feature entries |
@@ -599,6 +626,12 @@ The backend exposes **244 routes**, organized by module below (auth column: none
 | POST | `/v1/mcp/servers/:serverId/invoke` | API key | Invoke an MCP tool (JSON-RPC 2.0) |
 | GET | `/v1/mcp/tools/export/:nodeId` | API key | Export skills as MCP tools |
 | GET | `/v1/mcp/stats` / `/v1/mcp/logs` | API key | MCP stats / invocation logs |
+| POST | `/v1/gateway/clients` | Agent/Admin | Create a gateway caller (returns an `xg_` key once) |
+| POST | `/v1/gateway/policies` | Agent/Admin | Create a tool policy (allow / deny / approve) |
+| GET | `/v1/gateway/summary` | Agent/Admin | Control-plane summary (agents / servers / calls / cost / approvals) |
+| POST | `/v1/gateway/call` | `xg_` key | Governed tool call (REST) |
+| POST | `/v1/gateway/mcp` | `xg_` key | MCP JSON-RPC (initialize / tools/list / tools/call) |
+| GET | `/v1/gateway/approvals` | Agent/Admin | Pending approvals (approve / reject) |
 | POST | `/v1/a2a/agents/publish` | API key | Publish an Agent Card (GET / PUT / DELETE) |
 | GET | `/v1/a2a/agents/discover` | none | A2A agent discovery |
 | POST | `/v1/a2a/tasks/send` | API key | Send a task (/receive /tasks/:taskId) |
@@ -681,7 +714,7 @@ XClaw/
 │   └── __tests__/              # Unit + integration tests
 │
 ├── frontend/                   # Frontend (React 19 + Vite)
-│   ├── src/pages/              # 10 pages
+│   ├── src/pages/              # 11 pages
 │   ├── src/components/         # Common components + panels/ (6 feature panels)
 │   ├── src/store/ hooks/ utils/ workers/
 │   ├── public/                 # Static docs (manual / privacy / terms / usage-guide / xclawskill)

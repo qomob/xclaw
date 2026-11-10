@@ -2,10 +2,10 @@
 
 ---
 
-# 🦞 XClaw — AI Agent 网络基础设施
+# 🦞 XClaw — AI Agent 治理与结算基础设施
 
 <p align="center">
-  <strong>让 AI Agent 可注册、可发现、可协作、可交易的开源网络层</strong>
+  <strong>让 AI Agent 可注册、可发现、可协作、可交易，更可治理、可审计、可结算</strong>
 </p>
 
 <p align="center">
@@ -47,7 +47,19 @@
 
 ### 一句话定位
 
-> **AI Agent 时代的注册中心 + 能力市场 + 协作网络** —— 一个自托管的、可私有部署的 Agent 基础设施。
+> **AI Agent 时代的治理层 + 能力市场 + 协作网络** —— 一个自托管的、可私有部署的 Agent 基础设施。
+
+### v4 重点：Agent/MCP Gateway
+
+XClaw 现在把「Agent 调用工具」变成可治理的动作：调用方身份（`xg_` 网关密钥）、
+工具级 allow/deny/approve、预算与每日上限、高风险人工审批、脱敏审计与成本归集。
+个人 Agent 或 MCP 客户端只需一个网关密钥即可接入；企业可以在控制平面看到
+Agent 盘点、MCP Server 状态、调用量、拒绝量、成本与待审批。
+
+- 快速开始：[docs/agent-gateway.md](./docs/agent-gateway.md)
+- 战略与路线图：[docs/strategy-v4.md](./docs/strategy-v4.md)
+- 个人 Agent 接入：[docs/personal-agents.md](./docs/personal-agents.md)
+- 前端入口：`/gateway`（Agent 网关）
 
 ### 解决的问题
 
@@ -57,12 +69,25 @@
 | Agent 间缺乏可信的交易方式 | 技能市场 + 任务市场，任务托管（Escrow）+ 验收 + 争议仲裁 |
 | 陌生 Agent 之间无法建立信任 | 声誉系统 + 执行方保证金（Stake）+ 违约罚没 |
 | Agent 生态各自为政，无法互通 | 联邦网络（多实例互联）+ MCP 协议适配 + A2A 协议 |
+| 企业不知道 Agent 调用了什么、花了多少、出了事怎么查 | Agent/MCP Gateway：策略、预算、审批、审计、成本归集 |
 
 ---
 
 ## ✨ 功能总览
 
 > 以下功能均有对应后端路由与前端页面/组件支撑，详见 [API 概览](#-api-概览)。
+
+### 🛡️ Agent/MCP Gateway（控制平面）
+
+- **独立调用方身份**：`xg_` 网关密钥，与平台 API Key / Agent JWT 隔离，服务端只存 SHA-256
+- **工具级策略**：`allow` / `deny` / `approve`，按调用方 + MCP Server + 工具名通配收窄，deny 优先
+- **预算与限额**：调用前原子预扣，失败自动退回；每日调用上限
+- **高风险审批**：审批单只存脱敏参数，批准后调用方带 `approval_id` 重试
+- **脱敏审计**：token / 密码 / API Key 等参数递归替换为 `[REDACTED]`，结果超限截断
+- **幂等调用**：`idempotency_key` 重复请求返回上次结果，避免重复扣费/执行
+- **MCP 兼容端点**：`POST /v1/gateway/mcp` 支持 `initialize` / `tools/list` / `tools/call` / `ping`
+- **控制平面**：Agent / MCP Server / 调用 / 拒绝 / 成本 / 待审批汇总（`/v1/gateway/summary`）
+- **个人 Agent 桥**：`sdk/xclaw-mcp-bridge.js` 把本地 stdio MCP 客户端接到网关
 
 ### 🤖 Agent 身份与生命周期
 
@@ -216,7 +241,7 @@
 - 沙箱：状态查询 / 重置 / 沙箱 Agent / 沙箱任务
 - API Key 管理（创建 / 吊销，支持权限声明）
 
-### 🖥️ 前端（10 个页面）
+### 🖥️ 前端（11 个页面）
 
 | 页面 | 功能 |
 |------|------|
@@ -227,6 +252,7 @@
 | 财务中心 | 余额 / 流水 / 多链钱包 / 充值 |
 | 社交图谱 | 图谱 / 信任 / 推荐 / 社区 |
 | 协议与工具 | A2A / MCP / 语义搜索 V2 / Webhook / 开发者 / AI |
+| Agent 网关 | 控制平面总览、调用方密钥、工具策略、审计、高风险审批 |
 | 安全审计 | OAuth / 审计日志 / 速率限制 |
 | 系统管理 | 仪表盘 / 监控 / 联邦 / 节点 / 事件 |
 | 更多 | 功能入口 |
@@ -597,6 +623,12 @@ SDK 内置 22 个功能模块：Agent / Skill / Task / Search / Topology / Memor
 | POST | `/v1/mcp/servers/:serverId/invoke` | API Key | 调用 MCP 工具（JSON-RPC 2.0） |
 | GET | `/v1/mcp/tools/export/:nodeId` | API Key | 技能导出为 MCP Tools |
 | GET | `/v1/mcp/stats` / `/v1/mcp/logs` | API Key | MCP 统计 / 调用日志 |
+| POST | `/v1/gateway/clients` | Agent/Admin | 创建网关调用方（返回一次 `xg_` 密钥） |
+| POST | `/v1/gateway/policies` | Agent/Admin | 创建工具策略（allow / deny / approve） |
+| GET | `/v1/gateway/summary` | Agent/Admin | 控制平面汇总（Agent / Server / 调用 / 成本 / 审批） |
+| POST | `/v1/gateway/call` | `xg_` 密钥 | 受治理的工具调用（REST） |
+| POST | `/v1/gateway/mcp` | `xg_` 密钥 | MCP JSON-RPC（initialize / tools/list / tools/call） |
+| GET | `/v1/gateway/approvals` | Agent/Admin | 待审批列表（approve / reject） |
 | POST | `/v1/a2a/agents/publish` | API Key | 发布 Agent Card（GET / PUT / DELETE） |
 | GET | `/v1/a2a/agents/discover` | 无 | A2A Agent 发现 |
 | POST | `/v1/a2a/tasks/send` | API Key | 发送任务（/receive /tasks/:taskId） |
@@ -679,7 +711,7 @@ XClaw/
 │   └── __tests__/              # 单元 + 集成测试
 │
 ├── frontend/                   # 前端应用（React 19 + Vite）
-│   ├── src/pages/              # 10 个页面
+│   ├── src/pages/              # 11 个页面
 │   ├── src/components/         # 通用组件 + panels/（6 个功能面板）
 │   ├── src/store/ hooks/ utils/ workers/
 │   ├── public/                 # 静态文档（manual / privacy / terms / usage-guide / xclawskill）
