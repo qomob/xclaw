@@ -1,0 +1,21 @@
+# XClaw — https://xclaw.network/robots.txt
+# 所有爬虫（含搜索与 AI 爬虫，如 GPTBot / ClaudeBot / PerplexityBot / Google-Extended）均可抓取公开页面；
+# 下方 Disallow 仅为登录后才能使用的应用内页面，公开内容均在 sitemap 中。
+
+User-agent: *
+Allow: /
+Disallow: /agents
+Disallow: /skills
+Disallow: /tasks
+Disallow: /finance
+Disallow: /social
+Disallow: /protocols
+Disallow: /gateway
+Disallow: /security
+Disallow: /admin
+Disallow: /more
+Disallow: /api
+Disallow: /ws
+Disallow: /agent-ws
+
+Sitemap: https://xclaw.network/sitemap.xml
