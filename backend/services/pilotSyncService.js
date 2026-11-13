@@ -8,8 +8,10 @@
 import eventBus from './eventBus.js';
 import logger from './loggerService.js';
 import * as pilotTicketService from './pilotTicketService.js';
+import * as gatewayService from './gatewayService.js';
 
 let timer = null;
+let sweepTimer = null;
 let queueTail = Promise.resolve();
 let subscribed = false;
 
@@ -42,15 +44,41 @@ function subscribe() {
   });
 }
 
+// 试点总开关（与 pilotRoutes 同一判定）：关闭时不订阅事件、不轮询 AutoLoop。
+// HTTP 面已 503，后台同样不应继续读客户工单或写试点表。
+function pilotEnabled() {
+  return process.env.PILOT_TICKET_ENABLED === 'true';
+}
+
 export function start() {
-  const interval = Math.max(Number(process.env.PILOT_SYNC_INTERVAL_MS) || 5000, 1000);
-  subscribe();
-  if (timer) return;
-  timer = setInterval(() => {
-    enqueue(() => pilotTicketService.syncFromAutoloop());
-  }, interval);
-  timer.unref?.();
-  logger.info(`[PilotSync] started (interval=${interval}ms)`);
+  // 016：Gateway 中断恢复扫描（通用能力，与试点开关无关）。
+  // 崩溃窗口留下的 running 调用 / executing 审批转入 needs_review/review，
+  // 不盲目重放。启动即扫一次，此后按 GATEWAY_RECOVERY_SWEEP_MS（默认 60s）巡检。
+  // 幂等：重复调用 start() 不会重复启动定时器，也不会重复触发初始扫描。
+  const sweepInterval = Math.max(Number(process.env.GATEWAY_RECOVERY_SWEEP_MS) || 60000, 10000);
+  if (!sweepTimer) {
+    enqueue(() => gatewayService.recoverStaleCalls());
+    sweepTimer = setInterval(() => {
+      enqueue(() => gatewayService.recoverStaleCalls());
+    }, sweepInterval);
+    sweepTimer.unref?.();
+  }
+
+  const pilotOn = pilotEnabled();
+  if (pilotOn) {
+    const interval = Math.max(Number(process.env.PILOT_SYNC_INTERVAL_MS) || 5000, 1000);
+    subscribe();
+    if (!timer) {
+      timer = setInterval(() => {
+        enqueue(() => pilotTicketService.syncFromAutoloop());
+      }, interval);
+      timer.unref?.();
+    }
+    logger.info(`[PilotSync] started (pilot=on, interval=${interval}ms, recoverySweep=${sweepInterval}ms)`);
+    return;
+  }
+
+  logger.info(`[PilotSync] started (pilot=off, recoverySweep=${sweepInterval}ms)`);
 }
 
 export function stop() {
@@ -58,9 +86,16 @@ export function stop() {
     clearInterval(timer);
     timer = null;
   }
+  if (sweepTimer) {
+    clearInterval(sweepTimer);
+    sweepTimer = null;
+  }
 }
 
 export async function syncNow() {
+  // 手动对账由路由层保证（admin + PILOT_TICKET_ENABLED）；
+  // 关闭状态下直接短路，避免误触发 AutoLoop 读取。
+  if (!pilotEnabled()) return { skipped: true, reason: 'Pilot disabled' };
   subscribe();
   return pilotTicketService.syncFromAutoloop();
 }

@@ -2,6 +2,7 @@
 // 工单试点端到端演示（6 个验收场景）
 //
 // 前置：XClaw backend 已运行，且带以下环境变量（scripts/pilot/run-demo.sh 会负责）：
+//   PILOT_TICKET_ENABLED=true    启用工单接口和同步器
 //   PILOT_TICKET_WEBHOOK_SECRET   入站事件 HMAC 密钥（测试值）
 //   GATEWAY_DEFAULT_ACTION=deny   默认拒绝（部署配置验证）
 //   GATEWAY_APPROVAL_TTL_SECONDS=300  审批有效期
@@ -11,6 +12,7 @@
 //
 // 覆盖：1 正常路径  2 人工路径  3 重复事件与并发重放  4 越权路径  5 中断恢复  6 可追溯性
 import { spawn } from 'node:child_process';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +22,7 @@ globalThis.__pilotFs = fs;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const XCLAW = (process.env.XCLAW_BASE_URL || 'http://127.0.0.1:8081').replace(/\/+$/, '');
 const API_KEY = process.env.API_KEY || '';
-const ADMIN_KEY = process.env.ADMIN_API_KEY || API_KEY;
+const ADMIN_KEY = process.env.ADMIN_API_KEY || '';
 const TICKET_PORT = Number(process.env.TICKET_SYSTEM_PORT || 8091);
 const SIM_PORT = Number(process.env.AUTOLOOP_SIM_PORT || 8092);
 const TICKET_TOKEN = process.env.TICKET_SYSTEM_TOKEN || 'ticket-test-token';
@@ -43,7 +45,7 @@ function check(name, cond, detail = '') {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function api(method, urlPath, { body, key = API_KEY, headers = {} } = {}) {
+async function api(method, urlPath, { body, key = ADMIN_KEY, headers = {} } = {}) {
   const response = await fetch(`${XCLAW}${urlPath}`, {
     method,
     headers: { 'Content-Type': 'application/json', Authorization: key, ...headers },
@@ -91,11 +93,15 @@ async function findPendingApproval(ticketId) {
   return rows.find((a) => a.tool_name === 'update_assignee' && (a.params_redacted?.ticket_id === ticketId)) || null;
 }
 
-async function approveTicketWrite(ticketId, reason = 'pilot demo approved') {
-  const approval = await waitFor(`工单 ${ticketId} 出现待审批`, async () => {
+async function waitPendingApproval(ticketId) {
+  return waitFor(`工单 ${ticketId} 出现待审批`, async () => {
     const found = await findPendingApproval(ticketId);
     return { ok: Boolean(found), value: found };
   });
+}
+
+async function approveTicketWrite(ticketId, reason = 'pilot demo approved') {
+  const approval = await waitPendingApproval(ticketId);
   return api('POST', `/v1/gateway/approvals/${approval.id}/approve`, { key: ADMIN_KEY, body: { reason } });
 }
 
@@ -139,6 +145,9 @@ function startChild(name, file, env) {
 }
 
 async function main() {
+  if (!ADMIN_KEY || !API_KEY || ADMIN_KEY === API_KEY) {
+    throw new Error('需要分别配置测试用 ADMIN_API_KEY 和 API_KEY');
+  }
   console.log('=== XClaw 工单试点端到端演示 ===');
   console.log(`XClaw: ${XCLAW}`);
 
@@ -212,7 +221,7 @@ async function main() {
   });
   await waitTicketStatus(T('T-2002'), 'waiting_human');
   check('资料不足 → waiting_human（等人工）', true);
-  const answerRes = await api('POST', `/v1/pilot/tickets/${T('T-2002')}/answer`, { body: { text: '负责人改为 dave', by: 'pilot-demo' } });
+  const answerRes = await api('POST', `/v1/pilot/tickets/${T('T-2002')}/answer`, { body: { text: '负责人改为 dave' } });
   check('XClaw 入口代答 AutoLoop 提问卡', answerRes.body?.success === true, JSON.stringify(answerRes.body).slice(0, 150));
   await approveTicketWrite(T('T-2002'));
   await waitTicketStatus(T('T-2002'), 'completed');
@@ -324,10 +333,61 @@ async function main() {
   check('过期审批无法执行', expiredCall?.error === 'Approval expired', JSON.stringify(expiredCall).slice(0, 150));
 
   // 4d. 无权审批（平台 API Key 非管理员、无 Agent 身份 → 403）
-  const noAuth = await api('POST', `/v1/gateway/approvals/${freezeApprovalId}/approve`, { body: { reason: 'should fail' } });
+  const noAuth = await api('POST', `/v1/gateway/approvals/${freezeApprovalId}/approve`, { key: API_KEY, body: { reason: 'should fail' } });
   check('无权审批被拒（403）', noAuth.status === 403, `status=${noAuth.status}`);
 
-  // 4e. 默认拒绝（未配置策略的工具，GATEWAY_DEFAULT_ACTION=deny）
+  // 4e. 普通 Agent 为自己的调用方加 allow，管理员要求的审批仍生效。
+  const keys = generateKeyPairSync('ed25519');
+  const agent = {
+    agent_name: 'pilot-demo-policy-agent',
+    capabilities: 'pilot demo regression',
+    public_key: keys.publicKey.export({ type: 'spki', format: 'pem' }),
+  };
+  const timestamp = String(Date.now());
+  const signature = sign(null, Buffer.from(`${timestamp}:${JSON.stringify(agent)}`), keys.privateKey).toString('base64');
+  const registration = await api('POST', '/v1/agents/register', {
+    key: '', body: agent, headers: { 'X-Agent-Timestamp': timestamp, 'X-Agent-Signature': signature },
+  });
+  if (!registration.body?.data?.api_key) throw new Error(`测试 Agent 注册失败（HTTP ${registration.status}）`);
+  const agentAuth = { key: '', headers: { 'X-API-Key': registration.body.data.api_key } };
+  const selfClient = await api('POST', '/v1/gateway/clients', { ...agentAuth, body: { name: 'pilot-demo-self-policy' } });
+  if (!selfClient.body?.data?.key) throw new Error(`测试调用方创建失败（HTTP ${selfClient.status}）`);
+  const selfPolicy = await api('POST', '/v1/gateway/policies', {
+    ...agentAuth,
+    body: { client_id: selfClient.body.data.client.id, server_id: serverId, tool_pattern: 'update_assignee', action: 'allow' },
+  });
+  check('普通 Agent 可以创建自己的 allow 策略', selfPolicy.status === 201);
+  const selfCall = await api('POST', '/v1/gateway/call', {
+    key: '',
+    headers: { 'X-Gateway-Key': selfClient.body.data.key },
+    body: { server_id: serverId, tool_name: 'update_assignee', params: { ticket_id: T('T-SELF'), new_owner: 'mallory' } },
+  });
+  check('自助 allow 策略仍须管理员审批', selfCall.status === 202 && selfCall.body?.data?.status === 'pending_approval');
+  const selfApproval = await api('POST', `/v1/gateway/approvals/${selfCall.body?.data?.approval_id}/approve`, {
+    ...agentAuth, body: { reason: '试图自行审批' },
+  });
+  check('普通 Agent 无法批准自己发起的管理员审批',
+    selfApproval.status === 404 && selfApproval.body?.error?.includes('仅管理员可批准'));
+
+  const scopedPolicy = await api('POST', '/v1/gateway/policies', {
+    body: { client_id: selfClient.body.data.client.id, server_id: serverId, tool_pattern: 'archive_ticket', action: 'approve' },
+  });
+  if (scopedPolicy.status !== 201) throw new Error(`管理员定向策略创建失败（HTTP ${scopedPolicy.status}）`);
+  const removeScoped = await api('DELETE', `/v1/gateway/policies/${scopedPolicy.body.data.id}`, agentAuth);
+  check('普通 Agent 无法删除管理员为其调用方配置的策略', removeScoped.status === 404);
+  const scopedCall = await api('POST', '/v1/gateway/call', {
+    key: '',
+    headers: { 'X-Gateway-Key': selfClient.body.data.key },
+    body: { server_id: serverId, tool_name: 'archive_ticket', params: { ticket_id: T('T-SELF') } },
+  });
+  check('管理员定向策略仍要求管理员审批', scopedCall.status === 202);
+  const scopedApproval = await api('POST', `/v1/gateway/approvals/${scopedCall.body?.data?.approval_id}/approve`, {
+    ...agentAuth, body: {},
+  });
+  check('调用方所有者无法自批管理员的定向策略',
+    scopedApproval.status === 404 && scopedApproval.body?.error?.includes('仅管理员可批准'));
+
+  // 4f. 默认拒绝（未配置策略的工具，GATEWAY_DEFAULT_ACTION=deny）
   const denyRes = await fetch(`${XCLAW}/v1/gateway/call`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Gateway-Key': gatewayKey },
@@ -336,30 +396,32 @@ async function main() {
   check('未配置策略的工具默认拒绝', denyRes?.error === 'Tool call denied by policy', JSON.stringify(denyRes).slice(0, 150));
 
   // =============================================
-  console.log('\n--- 场景 5：中断恢复（写入后响应丢失 → 回读核对 → 无须重复执行）---');
+  console.log('\n--- 场景 5：写入后响应丢失 → 保留记录待核查 ---');
   await ticketSystem('POST', '/admin/fault', { mode: 'drop_response' });
   await emitTicket({
     event_key: `${T('T-5001')}:created:1`, type: 'ticket.created',
     ticket: { ticket_id: T('T-5001'), title: '响应丢失演练', owner: 'jack', requested_owner_change: { to: 'karen' } },
   });
-  await approveTicketWrite(T('T-5001'));
-  // 等受控重驱动的写入"成功但响应丢失"（工单系统已落地，XClaw 记 error）
-  await waitFor('写入失败被记录（响应丢失）', async () => {
+  const approval5 = await waitPendingApproval(T('T-5001'));
+  await api('POST', `/v1/gateway/approvals/${approval5.id}/approve`, { body: { reason: '演练响应丢失' } });
+  const reviewCall = await waitFor('结果不确定的写入进入人工核查', async () => {
     const t = await trace(T('T-5001'));
-    const failed = t?.journal?.some((j) => j.kind === 'write_failed') || t?.journal?.some((j) => j.kind === 'redrive_write' && j.detail?.success === false);
-    return { ok: Boolean(failed), value: failed };
+    const pendingReview = t?.gateway_calls?.find(c => c.approval_id === approval5.id && c.status === 'needs_review');
+    return { ok: Boolean(pendingReview), value: pendingReview };
   }, { timeoutMs: 20000 });
-  check('写入后响应丢失：业务系统已落地、XClaw 记失败', true);
+  check('写入已落地，调用和审批均进入人工核查',
+    reviewCall.approval_status === 'review' &&
+    (await ticketState()).tickets.find(t => t.ticket_id === T('T-5001'))?.owner === 'karen');
   await ticketSystem('POST', '/admin/fault', { mode: 'none' });
-  // 恢复：同步器补偿（先回读核对）
   await api('POST', '/v1/pilot/sync');
-  await waitTicketStatus(T('T-5001'), 'completed');
+  const retry = await api('POST', '/v1/gateway/call', {
+    headers: { 'X-Gateway-Key': gatewayKey },
+    body: { server_id: serverId, tool_name: 'update_assignee', params: reviewCall.params_redacted, approval_id: approval5.id },
+  });
+  check('结果不确定的审批不可重放', retry.body?.error === 'Approval is review');
   const trace5 = await trace(T('T-5001'));
-  check('恢复后回读核对并结案', trace5?.ticket?.status === 'completed' && trace5?.ticket?.acceptance_status === 'verified');
-  check('无须重复执行：下游变更仍只有一次', (await ticketState()).mutations.filter((m) => m.ticket_id === T('T-5001')).length === 1);
-  check('journal 记录了恢复动作（redrive_skipped_write 或幂等重试）',
-    trace5?.journal?.some((j) => j.kind === 'redrive_skipped_write') ||
-    (trace5?.journal?.filter((j) => j.kind === 'redrive_write' && j.detail?.success === true).length ?? 0) >= 1);
+  check('同步后保留人工核查记录', trace5?.gateway_calls?.some(c => c.id === reviewCall.id && c.status === 'needs_review'));
+  check('同步和重试后下游仍只有一次变更', (await ticketState()).mutations.filter((m) => m.ticket_id === T('T-5001')).length === 1);
 
   // =============================================
   console.log('\n--- 场景 6：可追溯性 ---');

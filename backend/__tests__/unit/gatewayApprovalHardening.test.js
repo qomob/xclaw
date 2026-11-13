@@ -46,7 +46,11 @@ function baseMock(overrides = {}) {
     if (tablesQuery(sql)) return { rows: [] };
     if (sql.includes('FROM gateway_calls WHERE client_id = $1 AND idempotency_key')) return { rows: [] };
     if (sql.includes('FROM gateway_approvals WHERE id = $1 AND client_id')) {
-      return { rows: overrides.approval ? [overrides.approval] : [] };
+      return {
+        rows: overrides.approval
+          ? [{ required_by: 'admin', policy_id: APPROVE_POLICY.id, ...overrides.approval }]
+          : [],
+      };
     }
     if (sql.includes('FROM gateway_approvals a') && sql.includes('JOIN gateway_clients g')) {
       return { rows: overrides.approval ? [overrides.approval] : [] };
@@ -56,14 +60,18 @@ function baseMock(overrides = {}) {
       return { rows: [{ id: 'call-pending' }] };
     }
     if (sql.includes('INSERT INTO gateway_approvals')) {
-      return { rows: [{ id: 'approval-1', call_id: 'call-pending', params_hash: params[5], expires_at: params[6] }] };
+      return { rows: [{ id: 'approval-1', call_id: 'call-pending', params_hash: params[5], expires_at: params[6], required_by: params[7] }] };
     }
     if (sql.includes('UPDATE gateway_calls SET approval_id')) return { rows: [] };
     if (sql.includes("SET status = 'executing', claimed_at")) {
       return { rows: overrides.claimFails ? [] : [{ id: 'approval-1' }] };
     }
     if (sql.includes("SET status = 'used'")) return { rows: [] };
+    if (sql.includes("SET status = 'review'")) return { rows: [] };
     if (sql.includes("SET status = 'approved', claimed_at = NULL")) return { rows: [] };
+    if (sql.includes("SET status = 'needs_review'")) return { rows: [] };
+    if (sql.includes("reason = 'approval_unbound_requires_reapproval'")) return { rows: [] };
+    if (sql.includes("reason = 'approval_unbound'")) return { rows: [] };
     if (sql.includes("SET status = 'running', decision = 'approved'")) return { rows: [] };
     if (sql.includes("SET status = 'success'")) return { rows: [] };
     if (sql.includes("SET status = 'error'")) return { rows: [] };
@@ -104,7 +112,8 @@ describe('gateway 审批加固（014）', () => {
   test('创建审批时写入有效期与参数绑定哈希，并在响应中返回有效期', async () => {
     process.env.GATEWAY_APPROVAL_TTL_SECONDS = '120';
     const { paramsHash, expiresAt, responseExpiresAt } = await createApproval({ ticket_id: 'T-1001', new_owner: 'bob' });
-    expect(paramsHash).toMatch(/^[0-9a-f]{64}$/);
+    // 016：完整参数 HMAC 绑定（秘密值参与绑定），不再是脱敏参数的裸 sha256
+    expect(paramsHash).toMatch(/^hmac:[0-9a-f]{64}$/);
     expect(expiresAt).toBeInstanceOf(Date);
     const ttl = expiresAt.getTime() - Date.now();
     expect(ttl).toBeGreaterThan(110 * 1000);
@@ -186,7 +195,7 @@ describe('gateway 审批加固（014）', () => {
     baseMock({
       approval: {
         id: 'approval-1', call_id: 'call-pending', client_id: 'client-1', owner_id: 'owner-1',
-        tool_name: 'update_assignee', status: 'pending',
+        tool_name: 'update_assignee', status: 'pending', params_hash: `hmac:${'a'.repeat(64)}`,
         expires_at: new Date(Date.now() - 1000),
       },
       extra: (sql) => (sql.includes("SET status = 'expired'")
@@ -236,7 +245,7 @@ describe('gateway 审批加固（014）', () => {
     expect(usedUpdate[0]).toContain("status = 'executing'");
   });
 
-  test('执行失败：审批退回 approved 可重试（零成本策略不触发预算预扣/退款）', async () => {
+  test('执行失败（明确失败）：审批退回 approved 可重试（零成本策略不触发预算预扣/退款）', async () => {
     const { paramsHash } = await createApproval({ ticket_id: 'T-1001', new_owner: 'bob' });
     baseMock({
       approval: {
@@ -245,13 +254,14 @@ describe('gateway 审批加固（014）', () => {
         expires_at: new Date(Date.now() + 60 * 1000),
       },
     });
-    mockMcpInvokeServer.mockResolvedValue({ success: false, error: 'connection reset' });
+    // definitive=true：下游给了明确失败响应，必然未执行 → 可安全重试
+    mockMcpInvokeServer.mockResolvedValue({ success: false, error: 'HTTP 500: boom', definitive: true });
     const result = await callTool(client, {
       serverId: 'server-1', toolName: 'update_assignee', approvalId: 'approval-1',
       params: { ticket_id: 'T-1001', new_owner: 'bob' },
     });
     expect(result.success).toBe(false);
-    expect(result.error).toBe('connection reset');
+    expect(result.error).toBe('HTTP 500: boom');
     const revert = mockPoolQuery.mock.calls.find((c) => c[0].includes("SET status = 'approved', claimed_at = NULL"));
     expect(revert).toBeDefined();
     expect(mockEventEmit).toHaveBeenCalledWith('gateway.call.completed', expect.objectContaining({ status: 'error' }), expect.anything());

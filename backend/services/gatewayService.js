@@ -96,14 +96,21 @@ async function ensureTables() {
       params_redacted JSONB NOT NULL DEFAULT '{}',
       -- 014 审批加固：有效期 / 参数绑定哈希 / 执行领取时间（与 014_gateway_approval_hardening.sql 保持同构）
       expires_at TIMESTAMPTZ,
-      params_hash VARCHAR(64),
+      params_hash VARCHAR(69),
       claimed_at TIMESTAMPTZ,
+      -- 016 治理加固：管理员强制的审批只有管理员可批；完整参数受控存储供重驱动
+      required_by VARCHAR(16) NOT NULL DEFAULT 'owner',
+      policy_id UUID,
+      params_encrypted TEXT,
       status VARCHAR(20) NOT NULL DEFAULT 'pending',
       requested_at TIMESTAMP DEFAULT NOW(),
       decided_at TIMESTAMP,
       decided_by UUID,
       reason TEXT
     );
+    ALTER TABLE gateway_approvals ADD COLUMN IF NOT EXISTS required_by VARCHAR(16) NOT NULL DEFAULT 'owner';
+    ALTER TABLE gateway_approvals ADD COLUMN IF NOT EXISTS policy_id UUID;
+    ALTER TABLE gateway_approvals ADD COLUMN IF NOT EXISTS params_encrypted TEXT;
     CREATE INDEX IF NOT EXISTS idx_gateway_approvals_status ON gateway_approvals(status, requested_at DESC);
     CREATE INDEX IF NOT EXISTS idx_gateway_approvals_client ON gateway_approvals(client_id, requested_at DESC);
     CREATE INDEX IF NOT EXISTS idx_gateway_approvals_expiry
@@ -121,29 +128,97 @@ function num(value) {
 // 审批加固（014）：有效期 / 参数绑定 / 并发领取
 // ============================================
 
-// 审批有效期（毫秒）。默认 1 小时；GATEWAY_APPROVAL_TTL_SECONDS 显式设置时生效，0 表示不设有效期。
-function approvalTtlMs() {
+// 审批必须有有效期。无效配置使用默认 1 小时，上限 7 天。
+export function getApprovalTtlSeconds() {
   const raw = Number(process.env.GATEWAY_APPROVAL_TTL_SECONDS);
-  if (!Number.isFinite(raw) || raw < 0) return 3600 * 1000;
-  return Math.min(raw, 604800) * 1000; // 上限 7 天
+  if (!Number.isInteger(raw) || raw < 1) return 3600;
+  return Math.min(raw, 604800);
 }
 
-// 规范化 JSON：键递归排序后序列化，保证同一参数集合哈希稳定
+// 规范化 JSON：键递归排序后序列化，保证同一参数集合哈希稳定。
+// 必须如实保留任意键名（含 "__proto__" / "constructor" / "prototype"）：
+// 若用普通对象累加，acc["__proto__"] = {...} 是原型赋值而非自有属性，
+// 该键会被静默丢弃 —— 攻击者就能在批准参数里夹带 __proto__ 载荷而哈希不变。
+// Object.create(null) 无原型链，所有键都是自有属性，序列化时按普通键输出。
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === 'object') {
-    return Object.keys(value).sort().reduce((acc, key) => {
+    const acc = Object.create(null);
+    for (const key of Object.keys(value).sort()) {
       acc[key] = canonicalize(value[key]);
-      return acc;
-    }, {});
+    }
+    return acc;
   }
   return value;
 }
 
-// 参数绑定哈希：对脱敏后参数做规范化 sha256。
-// 用脱敏形式是为了不在库里留低熵秘密的暴力破解预言机；非秘密业务字段（目标、参数值）完整参与绑定。
-function canonicalParamsHash(params) {
+// 参数绑定哈希（014 遗留格式）。
+// 016 起新建审批一律用 canonicalParamsHmac —— 脱敏哈希无法证明秘密值未被替换。
+// 保留此函数供旧格式回归测试使用。
+export function canonicalParamsHash(params) {
   return crypto.createHash('sha256').update(JSON.stringify(canonicalize(params ?? {}))).digest('hex');
+}
+
+// ============================================
+// 016 审批绑定升级：HMAC 完整参数绑定 + 参数受控存储
+// ============================================
+
+// 绑定密钥：ENCRYPTION_KEY/JWT_SECRET 派生（进程内缓存）。无密钥时回退开发密钥并告警。
+let _bindingKey = null;
+function approvalBindingKey() {
+  if (_bindingKey) return _bindingKey;
+  const source = process.env.ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!source) {
+    logger.warn('[Gateway] GATEWAY approval binding key: ENCRYPTION_KEY/JWT_SECRET missing — using insecure dev fallback');
+    _bindingKey = crypto.createHash('sha256').update('xclaw-gateway-approval-dev').digest('hex');
+  } else {
+    _bindingKey = crypto.createHash('sha256').update(`${source}:gateway-approval-binding`).digest('hex');
+  }
+  return _bindingKey;
+}
+
+export function __resetApprovalBindingKeyForTesting() {
+  _bindingKey = null;
+}
+
+// 完整参数绑定：HMAC-SHA256(canonical(完整参数))。带密钥，库中哈希不构成暴力破解预言机，
+// 且秘密值参与绑定（脱敏展示仍独立走 redactParams）。
+function canonicalParamsHmac(params) {
+  return `hmac:${crypto.createHmac('sha256', approvalBindingKey()).update(JSON.stringify(canonicalize(params ?? {}))).digest('hex')}`;
+}
+
+// 批准和执行都要求有效期以及完整参数的 HMAC 绑定。
+function hasApprovalBinding(approval) {
+  return Boolean(approval.expires_at) && /^hmac:[0-9a-f]{64}$/.test(approval.params_hash);
+}
+
+function publicApproval({ params_encrypted: _encrypted, ...approval }) {
+  return approval;
+}
+
+// 完整参数受控存储：AES-256-GCM（ENCRYPTION_KEY），AAD 绑定关联的调用 ID。
+// 任何管理/审计接口不得返回该列；仅供批准后的受控重驱动解密使用。
+async function sealApprovalParams(callId, params) {
+  try {
+    const { default: encryptionService } = await import('./encryptionService.js');
+    const sealed = encryptionService.encrypt(params ?? {}, String(callId));
+    return JSON.stringify(sealed);
+  } catch (error) {
+    logger.warn('[Gateway] sealApprovalParams failed — redrive will fall back to redacted params', { error: error.message });
+    return null;
+  }
+}
+
+async function openApprovalParams(callId, sealedText) {
+  if (!sealedText) return null;
+  try {
+    const sealed = JSON.parse(sealedText);
+    const { default: encryptionService } = await import('./encryptionService.js');
+    return encryptionService.decrypt(sealed.encryptedData, sealed.iv, sealed.tag, String(callId));
+  } catch (error) {
+    logger.warn('[Gateway] openApprovalParams failed', { error: error.message, callId });
+    return null;
+  }
 }
 
 function publicClient(row) {
@@ -327,7 +402,9 @@ export function redactParams(value, depth = 0) {
   if (depth > 6) return '[TRUNCATED]';
   if (Array.isArray(value)) return value.map(v => redactParams(v, depth + 1));
   if (value && typeof value === 'object') {
-    const out = {};
+    // 同 canonicalize：无原型容器，保证 "__proto__" 等键不被静默丢弃
+    // （否则脱敏副本与真实参数不一致，审计与受控重驱动都会丢字段）
+    const out = Object.create(null);
     for (const [key, val] of Object.entries(value)) {
       out[key] = SECRET_KEY.test(key) ? '[REDACTED]' : redactParams(val, depth + 1);
     }
@@ -357,6 +434,11 @@ export function normalizeAction(action) {
 
 export function normalizeRisk(risk) {
   return ['low', 'medium', 'high'].includes(risk) ? risk : 'low';
+}
+
+function isAdminPolicy(policy) {
+  // 全局策略仅管理员可创建；定向策略的 created_by 由认证主体写入。
+  return !policy.client_id || policy.created_by === null;
 }
 
 export async function createPolicy({
@@ -428,11 +510,10 @@ export function selectPolicy(policies, serverId, toolName) {
     return (a.action === 'deny' ? 0 : 1) - (b.action === 'deny' ? 0 : 1);
   });
 
-  // deny 优先：任何命中 deny 的策略都压过 allow/approve，
-  // 避免宽泛 allow 意外放行被明确禁止的工具。
-  const deny = scored.find(p => p.action === 'deny');
-  const selected = deny || scored[0];
-
+  const selected = scored.find(p => p.action === 'deny' && isAdminPolicy(p))
+    || scored.find(p => p.action === 'deny')
+    || scored.find(p => p.action === 'approve' && isAdminPolicy(p))
+    || scored[0];
   if (!selected) {
     return {
       action: process.env.GATEWAY_DEFAULT_ACTION === 'deny' ? 'deny' : 'allow',
@@ -440,10 +521,12 @@ export function selectPolicy(policies, serverId, toolName) {
       cost_per_call: 0,
       max_calls_per_day: 0,
       policy_id: null,
+      required_by: 'owner',
     };
   }
 
   const p = selected;
+  const isAdminConstraint = isAdminPolicy(p) && ['deny', 'approve'].includes(p.action);
   return {
     action: normalizeAction(p.action),
     risk_level: normalizeRisk(p.risk_level || classifyRisk(toolName)),
@@ -451,6 +534,8 @@ export function selectPolicy(policies, serverId, toolName) {
     max_calls_per_day: parseInt(p.max_calls_per_day, 10) || 0,
     policy_id: p.id,
     description: p.description,
+    // 管理员强制的 deny/approve：审批只能由管理员决定；自助策略产生的审批资源所有者可自批
+    required_by: isAdminConstraint ? 'admin' : 'owner',
   };
 }
 
@@ -543,8 +628,8 @@ export async function deletePolicy(policyId, { ownerId = null, isAdmin = false }
     if (!isAdmin && policy.client_id && policy.owner_id !== ownerId) {
       return formatResponse(false, null, '无权删除该策略');
     }
-    if (!isAdmin && !policy.client_id) {
-      return formatResponse(false, null, '只有管理员可以删除全局策略');
+    if (!isAdmin && isAdminPolicy(policy)) {
+      return formatResponse(false, null, '只有管理员可以删除管理员策略');
     }
 
     await pg.query('DELETE FROM gateway_policies WHERE id = $1', [policyId]);
@@ -661,6 +746,8 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
     await ensureTables();
     if (!client || !client.id) return formatResponse(false, null, 'Gateway client required');
     if (!serverId || !toolName) return formatResponse(false, null, 'server_id and tool_name are required');
+    // PostgreSQL 将 UUID 读回为小写，策略匹配使用同一表示。
+    if (typeof serverId === 'string') serverId = serverId.toLowerCase();
 
     const pg = getPostgres();
 
@@ -674,6 +761,10 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         const existing = rows[0];
         if (['success', 'error', 'denied'].includes(existing.status)) {
           return cachedResponse(existing);
+        }
+        if (existing.status === 'needs_review') {
+          // 下游结果不确定的中断调用：不盲目重放，进入人工核查
+          return formatResponse(false, { call_id: existing.id, status: 'needs_review' }, 'call_needs_manual_review');
         }
         if (existing.status === 'running') {
           return formatResponse(false, null, 'duplicate_call_in_flight');
@@ -715,7 +806,7 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
     const server = serverResult.data;
     if (server.status !== 'active') return formatResponse(false, null, 'MCP Server is not active');
 
-    // 3. 审批令牌校验（状态 → 有效期 → 参数/目标绑定 → 工具匹配）
+    // 3. 审批令牌校验（状态 → 绑定完整性 → 有效期 → 参数/目标绑定 → 工具匹配）
     let approval = null;
     if (approvalId) {
       const { rows } = await pg.query(
@@ -727,7 +818,31 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
       if (approval.status !== 'approved') {
         return formatResponse(false, null, `Approval is ${approval.status}`);
       }
-      if (approval.expires_at && new Date(approval.expires_at).getTime() <= Date.now()) {
+      // 016：缺少有效期或完整参数绑定的旧审批（014 及更早创建）一律强制重新审批。
+      // expires_at 为 NULL 或 params_hash 非 hmac: 格式都视为旧格式。
+      if (!hasApprovalBinding(approval)) {
+        await pg.query(
+          `UPDATE gateway_approvals
+           SET status = 'expired', reason = COALESCE(reason, 'approval_unbound_requires_reapproval')
+           WHERE id = $1 AND status = 'approved'`,
+          [approval.id]
+        );
+        await pg.query(
+          `UPDATE gateway_calls SET status = 'denied', decision = 'deny', reason = 'approval_unbound', completed_at = NOW()
+           WHERE id = $1 AND status IN ('approved', 'pending')`,
+          [approval.call_id]
+        );
+        eventBus.emit('gateway.approval.decided', {
+          approval_id: approval.id,
+          call_id: approval.call_id,
+          client_id: client.id,
+          tool_name: approval.tool_name,
+          status: 'expired',
+          decided_by: null,
+        }, { sourceId: client.owner_id || null });
+        return formatResponse(false, null, 'Approval missing expiry or params binding — re-request approval');
+      }
+      if (new Date(approval.expires_at).getTime() <= Date.now()) {
         await pg.query(
           `UPDATE gateway_approvals SET status = 'expired'
            WHERE id = $1 AND status = 'approved'`,
@@ -740,19 +855,17 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         );
         return formatResponse(false, null, 'Approval expired');
       }
-      // 批准后替换目标或参数必须失败：重试参数的绑定哈希与批准时不一致即拒绝
-      // （旧行 params_hash 为 NULL 时不绑定，保持历史审批可回放）
-      if (approval.params_hash) {
-        const submitted = canonicalParamsHash(redactParams(params || {}));
-        if (submitted !== approval.params_hash) {
-          eventBus.emit('gateway.approval.params_mismatch', {
-            approval_id: approval.id,
-            call_id: approval.call_id,
-            client_id: client.id,
-            tool_name: toolName,
-          }, { sourceId: client.owner_id || null });
-          return formatResponse(false, null, 'Approval params mismatch');
-        }
+      // 批准后替换目标或参数（含秘密值）必须失败：HMAC 绑定完整规范化参数，
+      // 与批准时不一致即拒绝（换参数/换目标/换秘密均被检出）
+      const submittedHash = canonicalParamsHmac(params || {});
+      if (submittedHash !== approval.params_hash) {
+        eventBus.emit('gateway.approval.params_mismatch', {
+          approval_id: approval.id,
+          call_id: approval.call_id,
+          client_id: client.id,
+          tool_name: toolName,
+        }, { sourceId: client.owner_id || null });
+        return formatResponse(false, null, 'Approval params mismatch');
       }
       if (String(approval.server_id) !== String(serverId) || approval.tool_name !== toolName) {
         return formatResponse(false, null, 'Approval does not match this tool call');
@@ -777,6 +890,11 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         error: 'Tool call denied by policy',
         data: { call_id: row.id, decision: 'deny', risk_level: policy.risk_level },
       };
+    }
+
+    if (approval && policy.action === 'approve' && policy.required_by === 'admin'
+      && (approval.required_by !== 'admin' || approval.policy_id !== policy.policy_id)) {
+      return formatResponse(false, null, 'Approval policy changed — re-request approval');
     }
 
     // 5. 每日上限（按调用方统计，避免策略切换绕过）
@@ -812,11 +930,11 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         [client.id, serverId, toolName, policy.risk_level, JSON.stringify(redacted), idempotencyKey || null]
       );
       const call = callInsert.rows[0];
-      const ttlMs = approvalTtlMs();
+      const expiresAt = new Date(Date.now() + getApprovalTtlSeconds() * 1000);
       const approvalInsert = await pg.query(
         `INSERT INTO gateway_approvals
-           (call_id, client_id, server_id, tool_name, params_redacted, params_hash, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (call_id, client_id, server_id, tool_name, params_redacted, params_hash, expires_at, required_by, policy_id, params_encrypted)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *`,
         [
           call.id,
@@ -824,8 +942,14 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
           serverId,
           toolName,
           JSON.stringify(redacted),
-          canonicalParamsHash(redacted),
-          ttlMs > 0 ? new Date(Date.now() + ttlMs) : null,
+          // 完整参数 HMAC 绑定（秘密值参与绑定，不落明文）；批准后替换任何参数即拒
+          canonicalParamsHmac(params || {}),
+          expiresAt,
+          // 管理员全局策略要求的审批只有管理员能批；自助策略产生的由资源所有者决定
+          policy.required_by === 'admin' ? 'admin' : 'owner',
+          policy.policy_id || null,
+          // 完整参数受控存储（AES-GCM，AAD=调用 ID），供批准后受控重驱动
+          await sealApprovalParams(call.id, params || {}),
         ]
       );
       const approvalRow = approvalInsert.rows[0];
@@ -853,38 +977,19 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
       };
     }
 
-    // 7. 预算预扣（失败即拒绝）
+    // 7. 执行前的原子边界（016 重排）：领取/幂等占位先行，预算紧随其后。
+    //    并发重放只有一条路径能推进，保证「一次下游变更 + 一次扣费」。
     const cost = policy.cost_per_call || 0;
-    const budget = await reserveBudget(client.id, cost);
-    if (!budget.ok) {
-      const row = await insertDeniedCall({
-        client,
-        serverId,
-        toolName,
-        params,
-        riskLevel: policy.risk_level,
-        reason: 'budget_exceeded',
-        idempotencyKey,
-        cost: 0,
-        existingCallId: approval?.call_id || null,
-      });
-      return {
-        success: false,
-        error: 'Gateway budget exceeded',
-        data: { call_id: row.id, decision: 'deny', risk_level: policy.risk_level },
-      };
-    }
-
-    // 8. 执行
     const startedAt = Date.now();
     let callId;
     if (approval) {
-      // 8a. 原子领取审批：并发重放同一 approval_id 只放行一个执行（成功置 used，失败退回 approved 供重试）
+      // 7a. 审批路径：先原子领取（approved → executing），领取是唯一放行门。
+      //     并发重放同一 approval_id 只有一个领取成功，其余直接拒绝、不产生任何预算动作。
       const claimed = await pg.query(
         `UPDATE gateway_approvals
          SET status = 'executing', claimed_at = NOW()
          WHERE id = $1 AND client_id = $2 AND status = 'approved'
-           AND (expires_at IS NULL OR expires_at > NOW())
+           AND expires_at IS NOT NULL AND expires_at > NOW()
          RETURNING id`,
         [approval.id, client.id]
       );
@@ -892,6 +997,31 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         return formatResponse(false, null, 'Approval already claimed, used or expired');
       }
       callId = approval.call_id;
+      // 领取成功后才预扣预算；预算不足则退回领取（审批保持 approved 可重试），不产生执行
+      const budget = await reserveBudget(client.id, cost);
+      if (!budget.ok) {
+        await pg.query(
+          `UPDATE gateway_approvals SET status = 'approved', claimed_at = NULL
+           WHERE id = $1 AND status = 'executing'`,
+          [approval.id]
+        );
+        const row = await insertDeniedCall({
+          client,
+          serverId,
+          toolName,
+          params,
+          riskLevel: policy.risk_level,
+          reason: 'budget_exceeded',
+          idempotencyKey,
+          cost: 0,
+          existingCallId: callId,
+        });
+        return {
+          success: false,
+          error: 'Gateway budget exceeded',
+          data: { call_id: row.id, decision: 'deny', risk_level: policy.risk_level },
+        };
+      }
       await pg.query(
         `UPDATE gateway_calls
          SET status = 'running', decision = 'approved', approval_id = $2, cost = $3,
@@ -900,23 +1030,66 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         [callId, approval.id, cost, JSON.stringify(redactParams(params || {})), policy.risk_level]
       );
     } else {
-      const inserted = await pg.query(
-        `INSERT INTO gateway_calls
-           (client_id, server_id, tool_name, decision, reason, risk_level, status, params_redacted, cost, idempotency_key)
-         VALUES ($1, $2, $3, 'allow', $4, $5, 'running', $6, $7, $8)
-         RETURNING id`,
-        [
-          client.id,
-          serverId,
-          toolName,
-          policy.policy_id ? 'policy_allowed' : 'default_allow',
-          policy.risk_level,
-          JSON.stringify(redactParams(params || {})),
-          cost,
-          idempotencyKey || null,
-        ]
-      );
+      // 7b. 直通路径：先插幂等占位行（唯一索引兜底并发），再预扣预算。
+      //     并发同 key 只有一行插入成功，败者回读已有行返回，预算不会重复扣、也不会泄漏。
+      let inserted;
+      const placeholders = [
+        client.id,
+        serverId,
+        toolName,
+        policy.policy_id ? 'policy_allowed' : 'default_allow',
+        policy.risk_level,
+        JSON.stringify(redactParams(params || {})),
+        cost,
+        idempotencyKey || null,
+      ];
+      if (idempotencyKey) {
+        inserted = await pg.query(
+          `INSERT INTO gateway_calls
+             (client_id, server_id, tool_name, decision, reason, risk_level, status, params_redacted, cost, idempotency_key)
+           VALUES ($1, $2, $3, 'allow', $4, $5, 'running', $6, $7, $8)
+           ON CONFLICT (client_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+           RETURNING id`,
+          placeholders
+        );
+        if (inserted.rows.length === 0) {
+          const { rows } = await pg.query(
+            'SELECT * FROM gateway_calls WHERE client_id = $1 AND idempotency_key = $2',
+            [client.id, idempotencyKey]
+          );
+          const existing = rows[0];
+          if (!existing) return formatResponse(false, null, 'idempotency_conflict');
+          if (['success', 'error', 'denied'].includes(existing.status)) {
+            return cachedResponse(existing);
+          }
+          if (existing.status === 'needs_review') {
+            return formatResponse(false, { call_id: existing.id, status: 'needs_review' }, 'call_needs_manual_review');
+          }
+          return formatResponse(false, null, 'duplicate_call_in_flight');
+        }
+      } else {
+        inserted = await pg.query(
+          `INSERT INTO gateway_calls
+             (client_id, server_id, tool_name, decision, reason, risk_level, status, params_redacted, cost, idempotency_key)
+           VALUES ($1, $2, $3, 'allow', $4, $5, 'running', $6, $7, $8)
+           RETURNING id`,
+          placeholders
+        );
+      }
       callId = inserted.rows[0].id;
+      const budget = await reserveBudget(client.id, cost);
+      if (!budget.ok) {
+        await pg.query(
+          `UPDATE gateway_calls SET status = 'denied', decision = 'deny', reason = 'budget_exceeded', completed_at = NOW()
+           WHERE id = $1`,
+          [callId]
+        );
+        return {
+          success: false,
+          error: 'Gateway budget exceeded',
+          data: { call_id: callId, decision: 'deny', risk_level: policy.risk_level },
+        };
+      }
     }
 
     const result = await mcpService.invokeMCPServer(server, toolName, params, client.owner_id || null)
@@ -969,7 +1142,46 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
       };
     }
 
-    // 失败：退回预扣预算，释放审批领取（同一 approval_id 可重试），保留审计
+    // 失败：区分「明确失败」与「结果不确定」（016）
+    //   明确失败（下游返回明确错误/HTTP 状态）：必然未执行 → 退预算、释放审批领取供重试
+    //   结果不确定（超时/连接异常，下游可能已写入）：进入人工核查——
+    //     审批置 review 不可重放、预算保留（下游可能已变更），避免盲目重放造成双重变更
+    if (!result.definitive) {
+      if (approval) {
+        await pg.query(
+          `UPDATE gateway_approvals SET status = 'review'
+           WHERE id = $1 AND status = 'executing'`,
+          [approval.id]
+        );
+      }
+      await pg.query(
+        `UPDATE gateway_calls
+         SET status = 'needs_review', reason = 'downstream_result_unknown',
+             result_summary = $2, duration_ms = $3, completed_at = NOW()
+         WHERE id = $1`,
+        [callId, JSON.stringify(packResult({ error: result.error || 'downstream result unknown' })), durationMs]
+      );
+      eventBus.emit('gateway.call.needs_review', {
+        call_id: callId,
+        client_id: client.id,
+        server_id: serverId,
+        tool_name: toolName,
+        approval_id: approval?.id || null,
+        reason: result.error || 'downstream result unknown',
+        budget_kept: cost > 0,
+      }, { sourceId: client.owner_id || null });
+
+      return formatResponse(false, {
+        call_id: callId,
+        status: 'needs_review',
+        decision: approval ? 'approved' : 'allow',
+        risk_level: policy.risk_level,
+        cost,
+        duration_ms: durationMs,
+      }, 'call_needs_manual_review');
+    }
+
+    // 明确失败：退回预扣预算，释放审批领取（同一 approval_id 可重试），保留审计
     await refundBudget(client.id, cost);
     if (approval) {
       await pg.query(
@@ -1166,7 +1378,7 @@ export async function listApprovals({ status = 'pending', ownerId = null, isAdmi
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
-    return formatResponse(true, rows);
+    return formatResponse(true, rows.map(publicApproval));
   } catch (error) {
     logger.error('[Gateway] listApprovals error:', error);
     return formatResponse(false, null, error.message);
@@ -1189,12 +1401,36 @@ export async function decideApproval(approvalId, { approve, actorId = null, reas
     if (!isAdmin && approval.owner_id !== ownerId) {
       return formatResponse(false, null, '无权审批该请求');
     }
+    // 016：管理员策略（全局 deny/approve）产生的审批只有管理员可决定，
+    // 资源所有者不能自批绕过管理员要求
+    if (approval.required_by === 'admin' && !isAdmin) {
+      return formatResponse(false, null, '该审批由管理员策略强制，仅管理员可批准');
+    }
     if (approval.status !== 'pending') {
       return formatResponse(false, null, `Approval already ${approval.status}`);
     }
+    // 缺有效期或完整参数绑定的审批必须重新发起。
+    if (!hasApprovalBinding(approval)) {
+      const stale = await pg.query(
+        `UPDATE gateway_approvals
+         SET status = 'expired', decided_at = NOW(), reason = 'approval_unbound_requires_reapproval'
+         WHERE id = $1 AND status = 'pending'
+         RETURNING id`,
+        [approvalId]
+      );
+      if (stale.rows.length > 0) {
+        await pg.query(
+          `UPDATE gateway_calls
+           SET status = 'denied', decision = 'deny', reason = 'approval_unbound', completed_at = NOW()
+           WHERE id = $1 AND status = 'pending'`,
+          [approval.call_id]
+        );
+        return formatResponse(false, null, 'Approval missing expiry or params binding — caller must re-request approval');
+      }
+      return formatResponse(false, null, 'Approval already decided');
+    }
 
-    // 有效期：过期审批不许再批（deliberately fail-closed；历史行 expires_at 为 NULL 不受影响）
-    if (approval.expires_at && new Date(approval.expires_at).getTime() <= Date.now()) {
+    if (new Date(approval.expires_at).getTime() <= Date.now()) {
       const expired = await pg.query(
         `UPDATE gateway_approvals
          SET status = 'expired', decided_at = NOW(), reason = COALESCE(reason, 'approval_expired')
@@ -1219,6 +1455,7 @@ export async function decideApproval(approvalId, { approve, actorId = null, reas
         }, { sourceId: actorId || null });
         return formatResponse(false, null, 'Approval expired');
       }
+      return formatResponse(false, null, 'Approval already decided');
     }
 
     const status = approve ? 'approved' : 'rejected';
@@ -1255,7 +1492,7 @@ export async function decideApproval(approvalId, { approve, actorId = null, reas
       decided_by: actorId || null,
     }, { sourceId: actorId || null });
 
-    return formatResponse(true, updated.rows[0]);
+    return formatResponse(true, publicApproval(updated.rows[0]));
   } catch (error) {
     logger.error('[Gateway] decideApproval error:', error);
     return formatResponse(false, null, error.message);
@@ -1455,6 +1692,88 @@ export async function getSummary({ ownerId = null, isAdmin = false } = {}) {
     });
   } catch (error) {
     logger.error('[Gateway] getSummary error:', error);
+    return formatResponse(false, null, error.message);
+  }
+}
+
+// ============================================
+// 受控重驱动参数（016）：批准后的重驱动需要完整参数；
+// 从 params_encrypted（AES-GCM，AAD=调用 ID）解密，历史行回退脱敏参数。
+// 仅供服务端内部重驱动使用，不得进入任何 API 响应。
+// ============================================
+export async function getApprovalRedriveParams(approvalId) {
+  try {
+    const { rows } = await getPostgres().query(
+      'SELECT call_id, params_encrypted, params_redacted FROM gateway_approvals WHERE id = $1',
+      [approvalId]
+    );
+    if (rows.length === 0) return null;
+    const sealed = await openApprovalParams(rows[0].call_id, rows[0].params_encrypted);
+    if (sealed && typeof sealed === 'object') return sealed;
+    return rows[0].params_redacted || null;
+  } catch (error) {
+    logger.warn('[Gateway] getApprovalRedriveParams failed', { error: error.message, approvalId });
+    return null;
+  }
+}
+
+// ============================================
+// 中断恢复（016）：进程中断后的可观测收敛
+//
+// 崩溃窗口（执行前宕机 / 下游已写入但响应丢失 / 收到结果后落库前宕机）留下的
+// running 调用与 executing 审批无法确定下游状态——一律转入可观测的人工核查状态，
+// 不盲目重放：
+//   gateway_calls:   running（超时）→ needs_review
+//   gateway_approvals: executing（超时）→ review（不可重放，人工核对下游后处置）
+// 预算保持预扣：下游可能已变更；人工确认未变更时再退款。
+// 由 pilotSyncService 定时调度与进程启动时调用。
+// ============================================
+export async function recoverStaleCalls({ staleSeconds = null } = {}) {
+  try {
+    await ensureTables();
+    const seconds = Math.max(
+      parseInt(staleSeconds ?? process.env.GATEWAY_CALL_STALE_SECONDS, 10) || 600, 30
+    );
+    const pg = getPostgres();
+
+    const calls = await pg.query(
+      `UPDATE gateway_calls AS c
+       SET status = 'needs_review', reason = 'stale_running_recovered', completed_at = NOW()
+       WHERE c.status = 'running'
+         AND COALESCE(
+           (SELECT a.claimed_at FROM gateway_approvals a WHERE a.id = c.approval_id),
+           c.created_at
+         ) < NOW() - make_interval(secs => $1)
+       RETURNING id, client_id, server_id, tool_name, approval_id`,
+      [seconds]
+    );
+    const approvals = await pg.query(
+      `UPDATE gateway_approvals
+       SET status = 'review', reason = COALESCE(reason, 'stale_executing_recovered')
+       WHERE status = 'executing' AND claimed_at < NOW() - make_interval(secs => $1)
+       RETURNING id, call_id, client_id, tool_name`,
+      [seconds]
+    );
+
+    for (const row of [...calls.rows, ...approvals.rows.map(r => ({ ...r, approval_id: r.id })), ]) {
+      eventBus.emit('gateway.call.needs_review', {
+        call_id: row.call_id || row.id,
+        client_id: row.client_id,
+        server_id: row.server_id,
+        tool_name: row.tool_name,
+        approval_id: row.approval_id || null,
+        reason: 'stale_recovered',
+        budget_kept: true,
+      }, { sourceId: null });
+    }
+
+    return formatResponse(true, {
+      calls_reviewed: calls.rows.length,
+      approvals_reviewed: approvals.rows.length,
+      stale_seconds: seconds,
+    });
+  } catch (error) {
+    logger.error('[Gateway] recoverStaleCalls error:', error);
     return formatResponse(false, null, error.message);
   }
 }

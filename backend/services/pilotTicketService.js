@@ -394,7 +394,9 @@ export async function syncFromAutoloop() {
 }
 
 // 中断恢复补偿：已批准但未成功执行的写入审批（如响应丢失后停在 error）
-// → 先回读核对，已落地直接验收，未落地才带审批令牌重试
+// → 先回读核对，已落地直接验收，未落地才带审批令牌重试。
+// 016 补充：写入已成功但完成事件丢失（收到结果后落库前宕机 / 重启窗口）的工单
+// → 直接补一次受控回读，以业务系统状态收敛验收，不重放写入。
 export async function syncRecoveries() {
   await ensureTables();
   const pg = getPostgres();
@@ -416,6 +418,28 @@ export async function syncRecoveries() {
       recovered += 1;
     } catch (error) {
       logger.warn(`[Pilot] recovery failed for ${row.ticket_id}:`, error.message);
+    }
+  }
+
+  // 016：写入已成功但验收未收敛（completed 事件丢失）→ 补回读
+  const { rows: writtenRows } = await pg.query(
+    `SELECT DISTINCT c.params_redacted->>'ticket_id' AS ticket_id
+     FROM gateway_calls c
+     JOIN pilot_tickets t ON t.ticket_id = c.params_redacted->>'ticket_id'
+     WHERE c.tool_name = 'update_assignee'
+       AND c.status = 'success'
+       AND c.created_at > NOW() - INTERVAL '2 hours'
+       AND t.status NOT IN ('completed', 'failed', 'cancelled')
+     LIMIT 20`
+  );
+  for (const row of writtenRows) {
+    try {
+      const ticket = await getTicket(row.ticket_id);
+      if (!ticket || !ticket.target_owner || !ticket.gateway_client_id) continue;
+      await requestReadback(row.ticket_id);
+      recovered += 1;
+    } catch (error) {
+      logger.warn(`[Pilot] readback recovery failed for ${row.ticket_id}:`, error.message);
     }
   }
   return recovered;
@@ -547,6 +571,10 @@ export async function redriveApprovedWrite(ticketId, approvalId) {
   }
   const client = clientRows[0];
   const serverId = approval.server_id || ticket.detail?.server_id;
+  // 016：重驱动参数取受控存储的完整参数（AES-GCM 解密）；历史行回退脱敏参数。
+  // 执行侧的 HMAC 全参数绑定保证这里的参数与批准时一致。
+  const redriveParams = await gatewayService.getApprovalRedriveParams(approvalId)
+    || approval.params_redacted || {};
 
   // 1) 回读核对：目标负责人已落地 → 跳过写入，直接验收
   //    幂等键带尝试序号：恢复路径拿到"当下"的回读，而不是上次失败尝试的缓存
@@ -578,7 +606,7 @@ export async function redriveApprovedWrite(ticketId, approvalId) {
   const result = await gatewayService.callTool(client, {
     serverId,
     toolName: approval.tool_name,
-    params: approval.params_redacted || {},
+    params: redriveParams,
     approvalId,
     idempotencyKey: `${ticketId}:${ticket.target_owner}:attempt${attempt}`,
   });
@@ -798,7 +826,7 @@ export async function getConfigSnapshot() {
   const cfg = autoloopAdapter.getConfig();
   return {
     autoloop: { url: cfg.url, mode: cfg.mode, enabled: cfg.enabled, source: cfg.sourceName, owner_key_configured: Boolean(cfg.ownerKey) },
-    approval_ttl_seconds: Number(process.env.GATEWAY_APPROVAL_TTL_SECONDS) || 3600,
+    approval_ttl_seconds: gatewayService.getApprovalTtlSeconds(),
     default_action: process.env.GATEWAY_DEFAULT_ACTION === 'deny' ? 'deny' : 'allow',
   };
 }

@@ -67,6 +67,12 @@ jobs:
           echo "server failed to become healthy"; exit 1
       - name: Integration tests
         run: cd backend && npm run test:integration -- --runInBand --no-watchman
+      - name: Gateway PostgreSQL regression
+        env:
+          DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/xclaw_verify_016
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U postgres xclaw_verify_016
+          cd backend && node scripts/verify-016-atomic.mjs
       # SDK 有独立依赖（ws）：CI 此前只装 backend 依赖，sdk/index.js 解析不到 ws
       - name: Install SDK deps
         run: cd sdk && npm ci

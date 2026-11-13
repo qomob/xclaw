@@ -7,16 +7,43 @@
 //   POST /v1/pilot/sync               强制对账（AutoLoop 轮次 + 未转发事件补偿）
 //   GET  /v1/pilot/config             试点配置快照（模式/审批有效期/默认动作）
 //
+// 016 权限收敛：
+//   1) 服务端总开关 PILOT_TICKET_ENABLED（默认关闭）：未显式开启时所有端点 503，
+//      包括直连 API 调用——试点整体默认不暴露。
+//   2) 管理面（列表/详情/代答/同步/配置）仅 ADMIN_API_KEY 可用（verifyApiKey+requireAdmin），
+//      普通 Agent JWT / 平台系统 Key 一律 403——工单内容是客户数据，不属于自助面。
+//   3) 代答的审计身份取服务端认证主体，不接受请求体传入（防代答冒名）。
 // 写入口只有一个：HMAC 签名的 webhook（同 withdrawal callback 先例：rawBody + 常时比较 + fail-closed）。
-// 管理面沿用 verifyApiKeyOrAgent（与 Gateway 管理面同级）；真正的业务写动作一律走 Gateway 运行面。
+// 真正的业务写动作一律走 Gateway 运行面。
 import { Router } from 'express';
 import crypto from 'crypto';
-import { verifyApiKeyOrAgent } from './auth.js';
+import { verifyApiKey, requireAdmin } from './auth.js';
 import * as pilotTicketService from '../services/pilotTicketService.js';
 import * as pilotSyncService from '../services/pilotSyncService.js';
 import logger from '../services/loggerService.js';
 
 const router = Router();
+
+// 试点总开关：默认关闭（fail-closed）。PILOT_TICKET_ENABLED=true 显式开启后才可用。
+function pilotEnabled() {
+  return process.env.PILOT_TICKET_ENABLED === 'true';
+}
+
+function requirePilotEnabled(_req, res, next) {
+  if (!pilotEnabled()) {
+    return res.status(503).json({ success: false, error: 'Pilot ticket feature is disabled (PILOT_TICKET_ENABLED!=true)' });
+  }
+  next();
+}
+
+// 管理面：仅管理员
+const adminOnly = [verifyApiKey, requireAdmin];
+
+// 服务端认证主体 → 代答审计身份（不接受请求体传入的 by）
+function auditActorOf(req) {
+  if (req.agentId) return String(req.agentId);
+  return 'admin';
+}
 
 // 入站事件验签：sha256(rawBody) HMAC，密钥未配置时 fail-closed（同 verifyWithdrawalCallback）
 function verifyPilotWebhook(req, res, next) {
@@ -39,7 +66,7 @@ function verifyPilotWebhook(req, res, next) {
 }
 
 // 入站工单事件：去重 → 建任务/并资料 → 转发 AutoLoop（失败由同步器补偿）
-router.post('/v1/pilot/webhook', verifyPilotWebhook, async (req, res) => {
+router.post('/v1/pilot/webhook', requirePilotEnabled, verifyPilotWebhook, async (req, res) => {
   try {
     const { event_key, type, ticket } = req.body || {};
     const recorded = await pilotTicketService.recordInboundEvent({ eventKey: event_key, eventType: type, ticket });
@@ -58,7 +85,7 @@ router.post('/v1/pilot/webhook', verifyPilotWebhook, async (req, res) => {
   }
 });
 
-router.get('/v1/pilot/tickets', verifyApiKeyOrAgent, async (req, res) => {
+router.get('/v1/pilot/tickets', requirePilotEnabled, ...adminOnly, async (req, res) => {
   try {
     const rows = await pilotTicketService.listTickets({
       status: req.query.status || null,
@@ -71,7 +98,7 @@ router.get('/v1/pilot/tickets', verifyApiKeyOrAgent, async (req, res) => {
   }
 });
 
-router.get('/v1/pilot/tickets/:ticketId', verifyApiKeyOrAgent, async (req, res) => {
+router.get('/v1/pilot/tickets/:ticketId', requirePilotEnabled, ...adminOnly, async (req, res) => {
   try {
     const result = await pilotTicketService.getTicketTrace(req.params.ticketId);
     if (!result.success) return res.status(404).json(result);
@@ -81,11 +108,11 @@ router.get('/v1/pilot/tickets/:ticketId', verifyApiKeyOrAgent, async (req, res) 
   }
 });
 
-router.post('/v1/pilot/tickets/:ticketId/answer', verifyApiKeyOrAgent, async (req, res) => {
+router.post('/v1/pilot/tickets/:ticketId/answer', requirePilotEnabled, ...adminOnly, async (req, res) => {
   try {
     const result = await pilotTicketService.answerWaitingCard(req.params.ticketId, {
       text: req.body?.text,
-      by: req.body?.by || 'xclaw-pilot',
+      by: auditActorOf(req),
     });
     if (!result.success) return res.status(result.error?.includes('不存在') ? 404 : 400).json(result);
     res.json(result);
@@ -94,7 +121,7 @@ router.post('/v1/pilot/tickets/:ticketId/answer', verifyApiKeyOrAgent, async (re
   }
 });
 
-router.post('/v1/pilot/sync', verifyApiKeyOrAgent, async (req, res) => {
+router.post('/v1/pilot/sync', requirePilotEnabled, ...adminOnly, async (req, res) => {
   try {
     const result = await pilotSyncService.syncNow();
     const forwarded = await pilotTicketService.forwardPendingEvents();
@@ -104,7 +131,7 @@ router.post('/v1/pilot/sync', verifyApiKeyOrAgent, async (req, res) => {
   }
 });
 
-router.get('/v1/pilot/config', verifyApiKeyOrAgent, async (req, res) => {
+router.get('/v1/pilot/config', requirePilotEnabled, ...adminOnly, async (req, res) => {
   try {
     res.json({ success: true, data: await pilotTicketService.getConfigSnapshot() });
   } catch (error) {

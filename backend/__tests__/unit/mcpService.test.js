@@ -70,6 +70,7 @@ const {
   getMCPStats,
   getMCPInvocationLogs,
   checkMCPServerHealth,
+  sanitizeServer,
   __resetForTesting,
 } = await import('../../services/mcpService.js');
 
@@ -557,6 +558,51 @@ describe('mcpService', () => {
       const result = await checkMCPServerHealth('nonexistent');
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/MCP Server not found/);
+    });
+  });
+  // ============================================
+  // 016 凭据不回显
+  // ============================================
+  describe('sanitizeServer', () => {
+    test('剥离 auth_config 明文，只保留是否存在凭据的布尔', () => {
+      const safe = sanitizeServer({
+        id: 'srv-1', name: 'Tickets', endpoint: 'http://mcp',
+        auth_type: 'bearer', auth_config: { token: 'super-secret-token' },
+      });
+      expect(safe.auth_config).toBeUndefined();
+      expect(safe.has_auth_config).toBe(true);
+      expect(JSON.stringify(safe)).not.toContain('super-secret-token');
+      expect(safe.name).toBe('Tickets');
+      expect(safe.endpoint).toBe('http://mcp');
+    });
+
+    test('无凭据的 Server 标记 has_auth_config=false', () => {
+      const safe = sanitizeServer({ id: 'srv-2', auth_type: 'none', auth_config: {} });
+      expect(safe.auth_config).toBeUndefined();
+      expect(safe.has_auth_config).toBe(false);
+    });
+
+    test('null 输入安全透传', () => {
+      expect(sanitizeServer(null)).toBeNull();
+    });
+
+    test('registerMCPServer 响应不含明文凭据', async () => {
+      mockPoolQuery.mockResolvedValueOnce({ rows: [] }); // ensureTables
+      mockPoolQuery.mockResolvedValueOnce({
+        rows: [{
+          id: 'srv-3', name: 'Tickets', endpoint: 'http://mcp', status: 'active',
+          auth_type: 'api_key', auth_config: { header_name: 'X-Key', api_key: 'plaintext-key' },
+          capabilities: {}, allow_private: false,
+        }],
+      });
+      const result = await registerMCPServer(
+        { name: 'Tickets', endpoint: 'http://mcp', auth_type: 'api_key', auth_config: { header_name: 'X-Key', api_key: 'plaintext-key' } },
+        'owner-1'
+      );
+      expect(result.success).toBe(true);
+      expect(result.data.auth_config).toBeUndefined();
+      expect(result.data.has_auth_config).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('plaintext-key');
     });
   });
 });

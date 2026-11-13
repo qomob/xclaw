@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { request, getToken } from '../utils/api';
+import { adminFetch, getStoredAdminKey, setStoredAdminKey } from '../utils/adminApi';
 import { useI18n } from '../i18n/LanguageContext';
 
 type Tab = 'overview' | 'clients' | 'policies' | 'audit' | 'approvals' | 'pilot';
@@ -135,9 +136,12 @@ export default function GatewayPage() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [calls, setCalls] = useState<GatewayCall[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  // 016：工单试点管理面仅管理员可用，控制台需单独持有 ADMIN_API_KEY（不落 localStorage）
+  const [adminKey, setAdminKey] = useState(() => getStoredAdminKey());
   const [pilotTickets, setPilotTickets] = useState<PilotTicket[]>([]);
   const [pilotTrace, setPilotTrace] = useState<PilotTrace | null>(null);
   const [pilotAnswerText, setPilotAnswerText] = useState('');
+  const [adminKeyInput, setAdminKeyInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [newKey, setNewKey] = useState<{ name: string; key: string } | null>(null);
@@ -187,7 +191,8 @@ export default function GatewayPage() {
         setCalls(res.data || []);
       }
       if (tab === 'pilot') {
-        const res = await request('/v1/pilot/tickets?limit=100');
+        // 016：工单试点是客户数据，管理面仅 ADMIN_API_KEY 可用（Agent JWT 会 401）
+        const res = await adminFetch<{ data?: PilotTicket[] }>('/v1/pilot/tickets?limit=100', adminKey);
         setPilotTickets(res.data || []);
         setPilotTrace(null);
       }
@@ -295,7 +300,7 @@ export default function GatewayPage() {
   const openPilotTrace = async (ticketId: string) => {
     setError('');
     try {
-      const res = await request(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}`);
+      const res = await adminFetch<{ data?: PilotTrace }>(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}`, adminKey);
       setPilotTrace(res.data || null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -306,9 +311,10 @@ export default function GatewayPage() {
     if (!pilotAnswerText.trim()) return;
     setError('');
     try {
-      await request(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}/answer`, {
+      // 016：代答审计身份由服务端认证主体决定，请求体不再携带 by
+      await adminFetch(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}/answer`, adminKey, {
         method: 'POST',
-        body: JSON.stringify({ text: pilotAnswerText.trim(), by: 'gateway-console' }),
+        body: JSON.stringify({ text: pilotAnswerText.trim() }),
       });
       setPilotAnswerText('');
       await load();
@@ -321,7 +327,7 @@ export default function GatewayPage() {
   const syncPilot = async () => {
     setError('');
     try {
-      await request('/v1/pilot/sync', { method: 'POST', body: '{}' });
+      await adminFetch('/v1/pilot/sync', adminKey, { method: 'POST', body: '{}' });
       await load();
       if (pilotTrace) await openPilotTrace(pilotTrace.ticket.ticket_id);
     } catch (e) {
@@ -747,7 +753,32 @@ export default function GatewayPage() {
           </div>
         )}
 
-        {tab === 'pilot' && (
+        {tab === 'pilot' && !adminKey && (
+          <div className={`${card} p-4`}>
+            <h2 className="text-sm font-semibold text-white">{L('工单试点需要管理员密钥', 'Admin key required for ticket pilot')}</h2>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {L('工单内容是客户数据，仅 ADMIN_API_KEY 可读取与代答（Agent 凭据会 401）。密钥只保存在当前标签页。',
+                'Ticket content is customer data; only ADMIN_API_KEY can read or answer it (Agent credentials get 401). The key stays in this tab only.')}
+            </p>
+            <div className="mt-3 flex gap-2">
+              <input
+                type="password"
+                value={adminKeyInput}
+                onChange={(e) => setAdminKeyInput(e.target.value)}
+                placeholder="ADMIN_API_KEY"
+                className="w-72 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+              />
+              <button
+                onClick={() => { setStoredAdminKey(adminKeyInput.trim()); setAdminKey(adminKeyInput.trim()); }}
+                className="rounded bg-emerald-700 px-3 py-1 text-[11px] text-white hover:bg-emerald-600"
+              >
+                {L('使用此密钥', 'Use this key')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'pilot' && adminKey && (
           <div className="space-y-4">
             <div className={`${card} p-4`}>
               <div className="flex items-center justify-between">

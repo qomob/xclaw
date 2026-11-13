@@ -9,6 +9,14 @@
 # ============================================
 set -eu
 
+# fail-closed：compose 里的 :? 强制插值会让「未启用 backup profile」的部署
+# 也无法解析整个 compose 文件（阶段三已记录该缺陷），因此改由脚本自身校验：
+# 启用备份却没有密钥时立即失败，绝不用空密钥加密落盘。
+if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+  echo "[backup-loop] FATAL: BACKUP_ENCRYPTION_KEY is empty — refusing to run unencrypted backup" >&2
+  exit 1
+fi
+
 INTERVAL="${BACKUP_INTERVAL_SECONDS:-86400}"
 echo "[backup-loop] started, interval=${INTERVAL}s"
 

@@ -44,6 +44,7 @@ loadenv() {
 [ -f .env ] && loadenv .env
 [ -f backend/.env ] && loadenv backend/.env
 export DATABASE_URL="postgres://postgres:${POSTGRES_PASSWORD:-}@127.0.0.1:5432/xclaw" REDIS_HOST="${REDIS_HOST:-127.0.0.1}"
+export PILOT_TICKET_ENABLED=true
 export PILOT_TICKET_WEBHOOK_SECRET="${PILOT_TICKET_WEBHOOK_SECRET:-pilot-test-webhook-secret}"
 export TICKET_SYSTEM_TOKEN="${TICKET_SYSTEM_TOKEN:-ticket-test-token}"
 export GATEWAY_DEFAULT_ACTION="${GATEWAY_DEFAULT_ACTION:-deny}"
@@ -88,6 +89,9 @@ console.log('rules.json 写好（source key len', config.source.key.length + ')'
 docker compose up -d db redis >/dev/null 2>&1 || true
 (cd scripts/pilot && TICKET_SYSTEM_PORT=8091 PILOT_TICKET_WEBHOOK_SECRET="$PILOT_TICKET_WEBHOOK_SECRET" XCLAW_BASE_URL=http://127.0.0.1:8081 node ticket-system.mjs > /tmp/pilot-ticket-system.log 2>&1) &
 TS_PID=$!
+SRC_KEY=$(node -e "console.log(require('$ALO_HOME/config.json').source.key)")
+OWN_KEY=$(node -e "console.log(require('$ALO_HOME/config.json').owner)")
+export AUTOLOOP_URL="http://127.0.0.1:3350" AUTOLOOP_MODE="real" AUTOLOOP_SOURCE_KEY="$SRC_KEY" AUTOLOOP_OWNER_KEY="$OWN_KEY"
 (cd backend && node server.js > /tmp/xclaw-real-hub.log 2>&1) &
 BE_PID=$!
 for _ in $(seq 1 60); do grep -q "All services initialized" /tmp/xclaw-real-hub.log 2>/dev/null && break; sleep 1; done
@@ -98,10 +102,6 @@ GW_KEY=$(curl -s -X POST http://127.0.0.1:8081/v1/gateway/clients -H "Authorizat
   | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).data?.key||''))")
 SRV_ID=$(curl -s "http://127.0.0.1:8081/v1/mcp/servers" -H "Authorization: ${ADMIN_API_KEY}" \
   | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const l=j.data?.servers||j.data||[];console.log(l.find(x=>x.name==='pilot-ticket-system')?.id||'')})")
-
-SRC_KEY=$(node -e "console.log(require('$ALO_HOME/config.json').source.key)")
-OWN_KEY=$(node -e "console.log(require('$ALO_HOME/config.json').owner)")
-export AUTOLOOP_URL="http://127.0.0.1:3350" AUTOLOOP_MODE="real" AUTOLOOP_SOURCE_KEY="$SRC_KEY" AUTOLOOP_OWNER_KEY="$OWN_KEY"
 
 (cd "$ALO_HOME/app" && XCLAW_GATEWAY_URL="http://127.0.0.1:8081" XCLAW_GATEWAY_KEY="$GW_KEY" \
   XCLAW_PILOT_SERVER_ID="$SRV_ID" AGENT_AUTOLOOP_HOME="$ALO_HOME" node bin/agent-autoloop.ts up > /tmp/alo-hub.log 2>&1) &

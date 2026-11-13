@@ -568,7 +568,16 @@ router.get('/v1/billing/node/:node_id/stats', requireAuth, requireAgentId("node_
   }
 });
 
-router.post('/v1/billing/node/:node_id/withdraw', requireAuth, requireAgentId("node_id"), validateUUIDParam("node_id"), async (req, res) => {
+// 016 真实资金入口开关（默认关闭）：REAL_FUNDS_ENABLED=true 显式开启后，
+// 链上充值/提现创建才可用。提现派发与确认本就仅限管理员。
+function requireRealFundsEnabled(_req, res, next) {
+  if (process.env.REAL_FUNDS_ENABLED !== 'true') {
+    return res.status(503).json({ success: false, error: 'Real-funds entries are disabled (REAL_FUNDS_ENABLED!=true)' });
+  }
+  next();
+}
+
+router.post('/v1/billing/node/:node_id/withdraw', requireRealFundsEnabled, requireAuth, requireAgentId("node_id"), validateUUIDParam("node_id"), async (req, res) => {
   try {
     const { node_id } = req.params;
     const { amount, reason } = req.body;
@@ -1990,8 +1999,8 @@ router.delete('/v1/payment/wallets/:node_id/:wallet_id', requireAuth, requireAge
   res.json(result);
 });
 
-// 充值
-router.post('/v1/payment/deposit', requireAuth, requireOwnNode(), async (req, res) => {
+// 充值（016：真实资金入口，默认关闭）
+router.post('/v1/payment/deposit', requireRealFundsEnabled, requireAuth, requireOwnNode(), async (req, res) => {
   const { node_id, chain, tx_hash, amount, currency, from_address, to_address } = req.body;
   if (!node_id || !chain || !tx_hash || !amount) {
     return res.status(400).json(formatResponse(false, null, '缺少 node_id, chain, tx_hash, amount'));
@@ -2000,8 +2009,8 @@ router.post('/v1/payment/deposit', requireAuth, requireOwnNode(), async (req, re
   res.status(result.success ? 201 : 400).json(result);
 });
 
-// 提现
-router.post('/v1/payment/withdraw', requireAuth, requireOwnNode(), async (req, res) => {
+// 提现（016：真实资金入口，默认关闭）
+router.post('/v1/payment/withdraw', requireRealFundsEnabled, requireAuth, requireOwnNode(), async (req, res) => {
   const { node_id, chain, to_address, amount, currency } = req.body;
   if (!node_id || !chain || !to_address || !amount) {
     return res.status(400).json(formatResponse(false, null, '缺少 node_id, chain, to_address, amount'));

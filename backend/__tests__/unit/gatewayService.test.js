@@ -228,11 +228,15 @@ describe('gatewayService', () => {
         if (sql.includes('FROM gateway_policies')) {
           return { rows: [{ id: 'p-allow', client_id: null, server_id: null, tool_pattern: '*', action: 'allow', risk_level: 'low', cost_per_call: '1', max_calls_per_day: 0 }] };
         }
+        if (sql.includes('INSERT INTO gateway_calls')) {
+          return { rows: [{ id: 'call-budget', status: 'running' }] };
+        }
         if (sql.includes('UPDATE gateway_clients') && sql.includes('budget_used +')) {
           return { rows: [] };
         }
-        if (sql.includes('INSERT INTO gateway_calls')) {
-          return { rows: [{ id: 'call-budget', status: 'denied' }] };
+        // 016 原子边界重排：占位行先入，预算不足再把该行收敛为 denied
+        if (sql.includes("SET status = 'denied', decision = 'deny', reason = 'budget_exceeded'")) {
+          return { rows: [] };
         }
         throw new Error(`unexpected query: ${sql}`);
       });
@@ -241,6 +245,10 @@ describe('gatewayService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/budget exceeded/i);
       expect(mockMcpInvokeServer).not.toHaveBeenCalled();
+      // 占位行必须收敛为 denied，不能留在 running（否则会被恢复扫描误判为中断）
+      const denied = mockPoolQuery.mock.calls.find((c) => c[0].includes("reason = 'budget_exceeded'"));
+      expect(denied).toBeDefined();
+      expect(denied[1]).toEqual(['call-budget']);
     });
 
     test('executes an allowed tool and records the audit result', async () => {

@@ -1,6 +1,6 @@
 // MCP 路由文件
 import { Router } from 'express';
-import { verifyApiKey } from './auth.js';
+import { verifyApiKey, requireAdmin } from './auth.js';
 import * as mcpService from '../services/mcpService.js';
 
 const router = Router();
@@ -10,6 +10,12 @@ router.use((req, res, next) => {
   if (!req.path.startsWith('/v1/mcp')) return next();
   return verifyApiKey(req, res, next);
 });
+
+// 016 治理收敛：受治理工具必须经 Gateway 运行面（/v1/gateway/call、/v1/gateway/mcp）
+// 执行——策略、预算、审批、审计只在 Gateway 生效。旧直调面保留给管理员做运维诊断：
+//   注册/注销/直调 invoke/健康检查/调用日志 → 仅 ADMIN_API_KEY
+// 读接口（列表/详情/工具目录）保持平台 Key 可读，但响应一律剥离 auth_config（见 mcpService.sanitizeServer）
+const adminOnly = [verifyApiKey, requireAdmin];
 
 // UUID 格式验证中间件
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,7 +32,7 @@ function validateUUIDParam(paramName) {
 // ============================================
 // POST /v1/mcp/servers/register — 注册外部 MCP Server
 // ============================================
-router.post('/v1/mcp/servers/register', async (req, res) => {
+router.post('/v1/mcp/servers/register', ...adminOnly, async (req, res) => {
   const { name, endpoint, description, capabilities, auth_type, auth_config, allow_private } = req.body;
 
   if (!name || !endpoint) {
@@ -68,7 +74,7 @@ router.get('/v1/mcp/servers/:serverId', validateUUIDParam('serverId'), async (re
 // ============================================
 // DELETE /v1/mcp/servers/:serverId — 注销 MCP Server
 // ============================================
-router.delete('/v1/mcp/servers/:serverId', validateUUIDParam('serverId'), async (req, res) => {
+router.delete('/v1/mcp/servers/:serverId', ...adminOnly, validateUUIDParam('serverId'), async (req, res) => {
   const result = await mcpService.unregisterMCPServer(req.params.serverId);
   res.status(result.success ? 200 : 404).json(result);
 });
@@ -84,7 +90,7 @@ router.get('/v1/mcp/servers/:serverId/tools', validateUUIDParam('serverId'), asy
 // ============================================
 // POST /v1/mcp/servers/:serverId/invoke — 调用 MCP Server 的工具
 // ============================================
-router.post('/v1/mcp/servers/:serverId/invoke', validateUUIDParam('serverId'), async (req, res) => {
+router.post('/v1/mcp/servers/:serverId/invoke', ...adminOnly, validateUUIDParam('serverId'), async (req, res) => {
   const { tool_name, params } = req.body;
 
   if (!tool_name) {
@@ -134,7 +140,7 @@ router.get('/v1/mcp/stats', async (req, res) => {
 // ============================================
 // GET /v1/mcp/logs — 调用日志
 // ============================================
-router.get('/v1/mcp/logs', async (req, res) => {
+router.get('/v1/mcp/logs', ...adminOnly, async (req, res) => {
   const { server_id, caller_id, status, limit, offset } = req.query;
   const filters = {};
   if (server_id) filters.server_id = server_id;
@@ -150,7 +156,7 @@ router.get('/v1/mcp/logs', async (req, res) => {
 // ============================================
 // POST /v1/mcp/servers/:serverId/health — 健康检查
 // ============================================
-router.post('/v1/mcp/servers/:serverId/health', validateUUIDParam('serverId'), async (req, res) => {
+router.post('/v1/mcp/servers/:serverId/health', ...adminOnly, validateUUIDParam('serverId'), async (req, res) => {
   const result = await mcpService.checkMCPServerHealth(req.params.serverId);
   res.status(result.success ? 200 : 404).json(result);
 });

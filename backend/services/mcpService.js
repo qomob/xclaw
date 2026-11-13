@@ -59,6 +59,21 @@ function nextRpcId() {
 }
 
 // ============================================
+// 对外响应脱敏（016）：auth_config 是下游明文凭据，
+// 注册/列表/详情/发现接口一律不得返回；只保留类型与是否存在凭据的布尔。
+// 内部执行路径（getMCPServerFresh → invokeMCPServer）不受影响。
+// ============================================
+export function sanitizeServer(server) {
+  if (!server || typeof server !== 'object') return server;
+  const { auth_config, ...rest } = server;
+  return {
+    ...rest,
+    auth_config: undefined,
+    has_auth_config: auth_config && typeof auth_config === 'object' && Object.keys(auth_config).length > 0,
+  };
+}
+
+// ============================================
 // Helper: build auth headers for external MCP call
 // ============================================
 function buildAuthHeaders(server) {
@@ -183,7 +198,7 @@ export async function registerMCPServer(serverData, registeredBy) {
     eventBus.emit('mcp:server:registered', { serverId: server.id, name: server.name });
 
     logger.info(`[MCP] Server registered: ${server.id} (${server.name})`);
-    return formatResponse(true, server);
+    return formatResponse(true, sanitizeServer(server));
   } catch (error) {
     logger.error('[MCP] registerMCPServer error:', error);
     return formatResponse(false, null, error.message);
@@ -205,7 +220,7 @@ export async function getMCPServer(serverId) {
       if (typeof cached.capabilities === 'string') {
         cached.capabilities = JSON.parse(cached.capabilities);
       }
-      return formatResponse(true, cached);
+      return formatResponse(true, sanitizeServer(cached));
     }
 
     // Fallback to DB
@@ -230,7 +245,7 @@ export async function getMCPServer(serverId) {
       'capabilities', JSON.stringify(server.capabilities || {})
     );
 
-    return formatResponse(true, server);
+    return formatResponse(true, sanitizeServer(server));
   } catch (error) {
     logger.error('[MCP] getMCPServer error:', error);
     return formatResponse(false, null, error.message);
@@ -288,7 +303,7 @@ export async function listMCPServers(filters = {}) {
       [...values, limit, offset]
     );
 
-    return formatResponse(true, rows);
+    return formatResponse(true, rows.map(sanitizeServer));
   } catch (error) {
     logger.error('[MCP] listMCPServers error:', error);
     return formatResponse(false, null, error.message);
@@ -338,7 +353,7 @@ export async function discoverMCPServers(capabilities, limit = 10) {
         'SELECT * FROM mcp_servers WHERE status = $1 ORDER BY created_at DESC LIMIT $2',
         ['active', limit]
       );
-      return formatResponse(true, rows);
+      return formatResponse(true, rows.map(sanitizeServer));
     }
 
     const capArray = Array.isArray(capabilities) ? capabilities : [capabilities];
@@ -352,7 +367,7 @@ export async function discoverMCPServers(capabilities, limit = 10) {
       [capArray.map(c => JSON.stringify(typeof c === 'string' ? { [c]: true } : c)), limit]
     );
 
-    return formatResponse(true, rows);
+    return formatResponse(true, rows.map(sanitizeServer));
   } catch (error) {
     logger.error('[MCP] discoverMCPServers error:', error);
     return formatResponse(false, null, error.message);
@@ -368,7 +383,8 @@ function redactForLog(value, depth = 0) {
   if (depth > 6) return '[TRUNCATED]';
   if (Array.isArray(value)) return value.map(v => redactForLog(v, depth + 1));
   if (value && typeof value === 'object') {
-    const out = {};
+    // 无原型容器：确保 "__proto__" 等特殊键名不被静默丢弃（否则落库/回显的参数会失真）
+    const out = Object.create(null);
     for (const [key, val] of Object.entries(value)) {
       out[key] = SECRET_KEY.test(key) ? '[REDACTED]' : redactForLog(val, depth + 1);
     }
@@ -378,6 +394,27 @@ function redactForLog(value, depth = 0) {
     return `${value.slice(0, 2000)}…[TRUNCATED]`;
   }
   return value;
+}
+
+// 非执行失败（网络层）统一落日志：参数/结果按写侧同一规则脱敏
+async function logFailedInvocation(serverId, toolName, params, errorMessage, callerId, durationMs) {
+  try {
+    const pg = getPostgres();
+    await pg.query(
+      `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
+       VALUES ($1, $2, $3, $4, 'error', $5, $6)`,
+      [
+        serverId,
+        toolName,
+        JSON.stringify(redactForLog(params || {})),
+        JSON.stringify({ error: errorMessage }),
+        callerId || null,
+        durationMs,
+      ]
+    );
+  } catch (_logErr) {
+    // Ignore log errors
+  }
 }
 
 // ============================================
@@ -410,15 +447,32 @@ export async function invokeMCPServer(server, toolName, params, callerId) {
     };
 
     // 2. Send to server endpoint
-    const headers = buildAuthHeaders(server);
-    const response = await safeFetch(server.endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(rpcRequest),
-    }, 30000, { allowPrivate: server.allow_private === true });
+    // definitive 语义（016）：拿到了下游的明确响应（HTTP + 可解析 JSON）→ definitive，
+    // 失败即「明确未执行成功」；超时/连接异常/响应不可解析 → non-definitive，
+    // 下游可能已执行，调用方（Gateway）据此进入人工核查而非盲目重试。
+    let response;
+    try {
+      const headers = buildAuthHeaders(server);
+      response = await safeFetch(server.endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(rpcRequest),
+      }, 30000, { allowPrivate: server.allow_private === true });
+    } catch (fetchError) {
+      const durationMs = Date.now() - startTime;
+      await logFailedInvocation(server?.id || null, toolName, params, fetchError.message, callerId, durationMs);
+      logger.warn('[MCP] invokeMCPServer non-definitive failure:', fetchError.message);
+      return { success: false, error: fetchError.message, definitive: false };
+    }
 
     const durationMs = Date.now() - startTime;
-    const responseBody = await response.json();
+    let responseBody;
+    try {
+      responseBody = await response.json();
+    } catch (parseError) {
+      await logFailedInvocation(server?.id || null, toolName, params, `non-JSON response: ${parseError.message}`, callerId, durationMs);
+      return { success: false, error: `non-JSON response (HTTP ${response.status})`, definitive: false };
+    }
 
     let invocationStatus = 'success';
     let resultData = null;
@@ -454,32 +508,33 @@ export async function invokeMCPServer(server, toolName, params, callerId) {
       return formatResponse(true, { result: resultData, duration_ms: durationMs });
     }
     return formatResponse(false, null, typeof resultData === 'string' ? resultData : resultData.message || 'Tool invocation failed');
-  } catch (error) {
-    const durationMs = Date.now() - startTime;
+    } catch (error) {
+      const durationMs = Date.now() - startTime;
 
-    // Log failed invocation
-    try {
-      const pg = getPostgres();
-      await pg.query(
-        `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          server?.id || null,
-          toolName,
-          JSON.stringify(redactForLog(params || {})),
-          JSON.stringify({ error: error.message }),
-          'error',
-          callerId || null,
-          durationMs,
-        ]
-      );
-    } catch (_logErr) {
-      // Ignore log errors
+      // Log failed invocation
+      try {
+        const pg = getPostgres();
+        await pg.query(
+          `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            server?.id || null,
+            toolName,
+            JSON.stringify(redactForLog(params || {})),
+            JSON.stringify({ error: error.message }),
+            'error',
+            callerId || null,
+            durationMs,
+          ]
+        );
+      } catch (_logErr) {
+        // Ignore log errors
+      }
+
+      logger.error('[MCP] invokeMCPServer error:', error);
+      // 非执行层异常（如数据库写入失败）也无法断言下游结果，按 non-definitive 处理
+      return { success: false, error: error.message, definitive: false };
     }
-
-    logger.error('[MCP] invokeMCPServer error:', error);
-    return formatResponse(false, null, error.message);
-  }
 }
 
 // ============================================
@@ -715,7 +770,13 @@ export async function getMCPInvocationLogs(filters = {}) {
       [...values, limit, offset]
     );
 
-    return formatResponse(true, rows);
+    // 读侧二次脱敏（016）：写侧自 014 起已脱敏，这里兜底历史明文行，
+    // 保证日志接口不返回下游明文凭据
+    return formatResponse(true, rows.map(row => ({
+      ...row,
+      params: row.params == null ? null : redactForLog(row.params),
+      result: row.result == null ? null : redactForLog(row.result),
+    })));
   } catch (error) {
     logger.error('[MCP] getMCPInvocationLogs error:', error);
     return formatResponse(false, null, error.message);
@@ -753,7 +814,7 @@ export async function checkMCPServerHealth(serverId) {
       }, 10000, { allowPrivate: server.allow_private === true });
       responseStatus = response.status;
       healthy = response.ok;
-    } catch (fetchErr) {
+    } catch (_fetchErr) {
       healthy = false;
       responseStatus = 'unreachable';
     }

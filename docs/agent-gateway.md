@@ -125,10 +125,9 @@ curl -X POST https://xclaw.network/api/v1/gateway/policies \
   }'
 ```
 
-生产环境建议先建一条全局 deny，再按需放行：
+生产环境设置 `GATEWAY_DEFAULT_ACTION=deny`，再为允许调用的工具配置策略。命中的 `deny` 优先。管理员可为所有调用方或指定调用方要求审批。若策略变更导致已有审批不再满足当前要求，调用方需重新申请审批。
 
 ```json
-{"tool_pattern":"*","action":"deny","risk_level":"high"}
 {"tool_pattern":"read_*","action":"allow","risk_level":"low"}
 {"tool_pattern":"send_*","action":"approve","risk_level":"high","cost_per_call":0.01}
 ```

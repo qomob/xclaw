@@ -39,6 +39,7 @@ export REDIS_HOST="127.0.0.1"
 export REDIS_PORT="${REDIS_PORT:-6379}"
 
 # ---- 2. 试点专用变量（只叠加，不碰凭据）----
+export PILOT_TICKET_ENABLED=true
 export PILOT_TICKET_WEBHOOK_SECRET="pilot-test-webhook-secret"
 export TICKET_SYSTEM_TOKEN="ticket-test-token"
 export AUTOLOOP_URL="http://127.0.0.1:8092"

@@ -250,7 +250,14 @@ async function testSandboxNotWithdrawable(agent) {
     agentKey: agent.agentKey,
     body: { amount: 1 },
   });
-  check('赠送额度不可提现 (400)', r.status === 400, `status=${r.status} body=${JSON.stringify(r.body)}`);
+  // 016：真实资金入口默认关闭（REAL_FUNDS_ENABLED!=true）→ 503 fail-closed；
+  // 运维显式开启后，纯赠送额度提现必须被 400 拒绝（不变量 6）
+  if (r.status === 503) {
+    check('真实资金入口默认关闭 (503)', r.status === 503, `status=${r.status}`);
+    console.log('  ⏭  REAL_FUNDS_ENABLED 未开启——赠送额度不变量在开启后另行验证');
+  } else {
+    check('赠送额度不可提现 (400)', r.status === 400, `status=${r.status} body=${JSON.stringify(r.body)}`);
+  }
 }
 
 // ── 8. WebSocket 抢占 ───────────────────────────────────────
