@@ -1,10 +1,12 @@
 import axios from 'axios';
 import crypto from 'crypto';
 
-// 测试 API 基础 URL
-const API_BASE_URL = 'http://localhost:8081';
+// 集成测试基址：必须显式指定（见 guard.js 的事故背景说明）。
+import { INTEGRATION_BASE_URL, describeIntegration } from '../support/integrationGuard.js';
 
-describe('XClaw API Integration Tests', () => {
+const API_BASE_URL = INTEGRATION_BASE_URL;
+
+describeIntegration('XClaw API Integration Tests', () => {
   let testKeyPair;
   let testAgentId;
 

@@ -31,6 +31,8 @@ async function ensureTables() {
       title VARCHAR(500),
       owner VARCHAR(255),
       target_owner VARCHAR(255),
+      -- 018：业务目标版本号，target_owner 每次真实变化 +1；审批绑定此版本
+      target_owner_version INTEGER NOT NULL DEFAULT 0,
       status VARCHAR(30) NOT NULL DEFAULT 'received',
       status_reason VARCHAR(120),
       detail JSONB DEFAULT '{}',
@@ -44,6 +46,8 @@ async function ensureTables() {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS uq_pilot_tickets_ticket_id ON pilot_tickets (ticket_id);
     CREATE INDEX IF NOT EXISTS idx_pilot_tickets_status ON pilot_tickets (status, updated_at DESC);
+    -- 018：与迁移同构，保证既有库在服务启动时也补齐该列
+    ALTER TABLE pilot_tickets ADD COLUMN IF NOT EXISTS target_owner_version INTEGER NOT NULL DEFAULT 0;
 
     CREATE TABLE IF NOT EXISTS pilot_ticket_events (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -108,9 +112,11 @@ function sanitizeSubject(ticketId) {
   return String(ticketId).replace(/[^A-Za-z0-9#._:/@-]/g, '-').slice(0, 100);
 }
 
-async function journal(ticketId, kind, detail = {}, actor = null) {
-  const pg = getPostgres();
-  await pg.query(
+// journal 支持传入事务 client：入站事件的三步写入必须同事务，
+// 否则中途失败会让事件已落库、任务却从未创建，而重试又被判为重复。
+async function journal(ticketId, kind, detail = {}, actor = null, client = null) {
+  const runner = client || getPostgres();
+  await runner.query(
     'INSERT INTO pilot_ticket_journal (ticket_id, kind, detail, actor) VALUES ($1, $2, $3, $4)',
     [ticketId, kind, JSON.stringify(detail), actor]
   );
@@ -177,57 +183,96 @@ export async function recordInboundEvent({ eventKey, eventType, ticket = {} }) {
     return formatResponse(false, null, `unsupported event type: ${eventType}`);
   }
 
-  const { rows } = await pg.query(
-    `INSERT INTO pilot_ticket_events (ticket_id, event_key, event_type, payload_digest)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (event_key) DO NOTHING
-     RETURNING *`,
-    [ticketId, String(eventKey).slice(0, 320), eventType, digestOf(ticket)]
-  );
-  if (rows.length === 0) {
-    // 重复送达：不产生新任务、不转发、不推进
-    await journal(ticketId, 'event_duplicate_ignored', { event_key: eventKey });
+  // 020：事件写入 + 任务创建/更新 + 审计日志必须同事务。
+  // 此前三步各自提交：中途失败会让事件已落库（重试被判 duplicate），
+  // 而任务从未创建——事件永久丢失且无任何记录。
+  const client = await pg.connect();
+  let rows;
+  let duplicateHandled = false;
+  try {
+    await client.query('BEGIN');
+
+    ({ rows } = await client.query(
+      `INSERT INTO pilot_ticket_events (ticket_id, event_key, event_type, payload_digest)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (event_key) DO NOTHING
+       RETURNING *`,
+      [ticketId, String(eventKey).slice(0, 320), eventType, digestOf(ticket)]
+    ));
+
+    if (rows.length === 0) {
+      // 重复送达：不产生新任务、不转发、不推进
+      await journal(ticketId, 'event_duplicate_ignored', { event_key: eventKey }, null, client);
+      duplicateHandled = true;
+      await client.query('COMMIT');
+    } else {
+      const targetOwner = requestedOwnerChange(ticket);
+      const detailSnapshot = {
+        source: 'ticket-webhook',
+        event_type: eventType,
+        title: ticket.title ? String(ticket.title).slice(0, 500) : null,
+        owner: ticket.owner ? String(ticket.owner).slice(0, 255) : null,
+        requested_owner_change: targetOwner,
+        priority: ticket.priority ? String(ticket.priority).slice(0, 40) : null,
+      };
+
+      if (eventType === 'ticket.created') {
+        const inserted = await client.query(
+          `INSERT INTO pilot_tickets (ticket_id, title, owner, target_owner, detail, status)
+           VALUES ($1, $2, $3, $4, $5, 'received')
+           ON CONFLICT (ticket_id) DO NOTHING
+           RETURNING *`,
+          [ticketId, detailSnapshot.title, detailSnapshot.owner, targetOwner, JSON.stringify(detailSnapshot)]
+        );
+        if (inserted.rows.length > 0) {
+          await journal(ticketId, 'task_created', { task_id: inserted.rows[0].id, event_key: eventKey }, null, client);
+        }
+      } else {
+        // 有效补充事件推进原任务：更新业务字段，状态不动（仍由轮次驱动）。
+        // 018：target_owner 真实变化时 version +1，使此前基于旧目标创建的审批失效。
+        // 用 IS DISTINCT FROM 比较，避免"重发同一目标"也抬版本（那不是业务变化）。
+        const updated = await client.query(
+          `UPDATE pilot_tickets
+           SET title = COALESCE($2, title),
+               owner = COALESCE($3, owner),
+               target_owner = COALESCE($4, target_owner),
+               target_owner_version = target_owner_version
+                 + CASE WHEN COALESCE($4, target_owner) IS DISTINCT FROM target_owner THEN 1 ELSE 0 END,
+               detail = detail || $5::jsonb,
+               updated_at = NOW()
+           WHERE ticket_id = $1
+           RETURNING target_owner, target_owner_version`,
+          [ticketId, detailSnapshot.title, detailSnapshot.owner, targetOwner, JSON.stringify({ last_reply_event: eventKey })]
+        );
+        const row = updated.rows[0];
+        if (!row) {
+          // 补充事件先于创建事件到达：明确失败，让上游重试（而不是静默更新 0 行）
+          throw new Error(`工单不存在，无法合并补充资料: ${ticketId}`);
+        }
+        if (targetOwner) {
+          await journal(ticketId, 'info_updated', {
+            event_key: eventKey,
+            target_owner_set: true,
+            target_owner: row.target_owner,
+            target_owner_version: row.target_owner_version,
+          }, null, client);
+        }
+      }
+      await journal(ticketId, 'event_received', { event_key: eventKey, event_type: eventType }, null, client);
+      await client.query('COMMIT');
+    }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    logger.error('[Pilot] recordInboundEvent failed, rolled back', { ticketId, eventKey, error: error.message });
+    return formatResponse(false, null, `inbound event failed: ${error.message}`);
+  } finally {
+    // 唯一释放点：成功（已 COMMIT）与失败（已 ROLLBACK）都走这里
+    client.release();
+  }
+
+  if (duplicateHandled) {
     return formatResponse(true, { duplicate: true, ticket_id: ticketId });
   }
-
-  const targetOwner = requestedOwnerChange(ticket);
-  const detailSnapshot = {
-    source: 'ticket-webhook',
-    event_type: eventType,
-    title: ticket.title ? String(ticket.title).slice(0, 500) : null,
-    owner: ticket.owner ? String(ticket.owner).slice(0, 255) : null,
-    requested_owner_change: targetOwner,
-    priority: ticket.priority ? String(ticket.priority).slice(0, 40) : null,
-  };
-
-  if (eventType === 'ticket.created') {
-    const inserted = await pg.query(
-      `INSERT INTO pilot_tickets (ticket_id, title, owner, target_owner, detail, status)
-       VALUES ($1, $2, $3, $4, $5, 'received')
-       ON CONFLICT (ticket_id) DO NOTHING
-       RETURNING *`,
-      [ticketId, detailSnapshot.title, detailSnapshot.owner, targetOwner, JSON.stringify(detailSnapshot)]
-    );
-    if (inserted.rows.length > 0) {
-      await journal(ticketId, 'task_created', { task_id: inserted.rows[0].id, event_key: eventKey });
-    }
-  } else {
-    // 有效补充事件推进原任务：更新业务字段，状态不动（仍由轮次驱动）
-    await pg.query(
-      `UPDATE pilot_tickets
-       SET title = COALESCE($2, title),
-           owner = COALESCE($3, owner),
-           target_owner = COALESCE($4, target_owner),
-           detail = detail || $5::jsonb,
-           updated_at = NOW()
-       WHERE ticket_id = $1`,
-      [ticketId, detailSnapshot.title, detailSnapshot.owner, targetOwner, JSON.stringify({ last_reply_event: eventKey })]
-    );
-    if (targetOwner) {
-      await journal(ticketId, 'info_updated', { event_key: eventKey, target_owner_set: true });
-    }
-  }
-  await journal(ticketId, 'event_received', { event_key: eventKey, event_type: eventType });
 
   const ticketRow = await getTicket(ticketId);
   return formatResponse(true, {
@@ -503,7 +548,10 @@ export async function handleGatewayCallCompleted(callId) {
     await journal(ticketId, 'write_failed', { call_id: call.id, error: call.result_summary?.full?.error || call.result_summary?.preview || null });
   } else if (call.tool_name === 'get_ticket' && call.status === 'success') {
     if (ticket.status === 'verifying' || ticket.status === 'executing') {
-      await recordReadback(ticketId, readbackOwnerFromCall(call), call.id);
+      await recordReadback(ticketId, readbackOwnerFromCall(call), call.id, {
+        serverId: call.server_id,
+        clientId: call.client_id,
+      });
     }
   }
 }
@@ -564,6 +612,38 @@ export async function redriveApprovedWrite(ticketId, approvalId) {
     return;
   }
   const approval = approvalRows[0];
+
+  // 018：审批必须与「审批时看到的业务目标」一致。
+  // 参数绑定（HMAC）只保护审批单里的参数不被替换，保护不了业务目标在等待期间被改掉：
+  // 工单原目标 Bob → 等待中改为 Carol → 旧审批仍把负责人写成 Bob。
+  // 因此比较审批记录的 target_owner_version 与工单当前版本，落后即拒绝执行并要求重新审批。
+  const approvalVersion = approval.target_owner_version;
+  const currentVersion = ticket.target_owner_version ?? 0;
+  if (approvalVersion !== null && approvalVersion !== undefined && Number(approvalVersion) !== Number(currentVersion)) {
+    await pg.query(
+      `UPDATE gateway_approvals
+       SET status = 'expired', reason = COALESCE(reason, 'business_target_changed')
+       WHERE id = $1 AND status = 'approved'`,
+      [approvalId]
+    );
+    await pg.query(
+      `UPDATE gateway_calls
+       SET status = 'denied', decision = 'deny', reason = 'business_target_changed', completed_at = NOW()
+       WHERE id = $1 AND status IN ('approved', 'pending', 'running')`,
+      [approval.call_id]
+    );
+    await journal(ticketId, 'approval_stale_target', {
+      approval_id: approvalId,
+      approval_version: Number(approvalVersion),
+      current_version: Number(currentVersion),
+      current_target_owner: ticket.target_owner,
+    });
+    logger.warn('[Pilot] Approval invalidated: business target changed', {
+      ticketId, approvalId, approvalVersion, currentVersion,
+    });
+    return;
+  }
+
   const { rows: clientRows } = await pg.query('SELECT * FROM gateway_clients WHERE id = $1 AND status = $2', [approval.client_id, 'active']);
   if (clientRows.length === 0) {
     await journal(ticketId, 'redrive_blocked', { reason: 'gateway_client_missing' });
@@ -593,7 +673,10 @@ export async function redriveApprovedWrite(ticketId, approvalId) {
         await transitionTicket(ticketId, 'verifying', { reason: 'write_already_applied' });
       }
       await journal(ticketId, 'redrive_skipped_write', { observed_owner: observedOwner, reason: 'already_applied' });
-      await recordReadback(ticketId, observedOwner, readback.data.call_id);
+      await recordReadback(ticketId, observedOwner, readback.data.call_id, {
+        serverId,
+        clientId: client.id,
+      });
       return;
     }
   }
@@ -642,6 +725,22 @@ export async function handleApprovalRequested(payload) {
     [ticketId, call.client_id, JSON.stringify({ server_id: call.server_id })]
   );
   await journal(ticketId, 'approval_requested', { approval_id: payload.approval_id, tool: payload.tool_name, risk: payload.risk_level });
+
+  // 018：把工单当前的目标版本钉到审批上——这就是"审批人看到的目标"。
+  // 之后目标一变，版本落后，重驱动前会被判失效并要求重新审批。
+  // 事件可能晚于目标变更到达时，这里取的是事件处理时刻的版本，与审批人实际看到的一致。
+  const versionRow = await pg.query(
+    'SELECT target_owner_version FROM pilot_tickets WHERE ticket_id = $1',
+    [ticketId]
+  );
+  if (versionRow.rows.length > 0 && versionRow.rows[0].target_owner_version !== null) {
+    await pg.query(
+      `UPDATE gateway_approvals SET target_owner_version = $2
+       WHERE id = $1 AND target_owner_version IS NULL`,
+      [payload.approval_id, versionRow.rows[0].target_owner_version]
+    );
+  }
+
   const ticket = await getTicket(ticketId);
   if (!ticket || isTerminalTicketStatus(ticket.status)) return;
   if (ticket.status === 'received') {
@@ -664,17 +763,62 @@ export async function handleApprovalParamsMismatch(payload) {
 }
 
 // 回读核对：业务系统里的负责人 == 任务目标 → 验收通过 → completed
-export async function recordReadback(ticketId, observedOwner, callId = null) {
+//
+// 019（阶段四）加固：验收证据必须绑定「哪个业务系统 + 哪个调用方」。
+// 此前只看 ticket_id 与工具名，任何已注册的 MCP 服务只要返回匹配的 ticket_id 与目标值
+// 就能让工单结案——而真实业务系统里的负责人根本没变。
+// 现在要求：
+//   - 回读调用的 server_id 必须等于本工单做写入时使用的 server_id
+//   - 回读调用的 client_id 必须等于本工单的 gateway_client_id
+// 两者不一致时拒绝验收（记 mismatch 并写 journal），而不是静默通过。
+export async function recordReadback(ticketId, observedOwner, callId = null, evidence = null) {
   const ticket = await getTicket(ticketId);
   if (!ticket) return null;
   const target = ticket.target_owner;
-  const verified = Boolean(target) && String(observedOwner) === String(target);
   const pg = getPostgres();
+
+  // 证据来源校验：拿不到来源信息时不允许验收通过（fail-closed）
+  let sourceOk = false;
+  let sourceDetail = { reason: 'no_evidence_source' };
+  if (evidence && evidence.serverId && evidence.clientId) {
+    const expectedServer = ticket.detail?.server_id || null;
+    const expectedClient = ticket.gateway_client_id || null;
+    const serverMatches = expectedServer ? String(evidence.serverId) === String(expectedServer) : true;
+    const clientMatches = expectedClient ? String(evidence.clientId) === String(expectedClient) : true;
+    sourceOk = Boolean(expectedServer) && Boolean(expectedClient) && serverMatches && clientMatches;
+    sourceDetail = {
+      evidence_server_id: evidence.serverId,
+      evidence_client_id: evidence.clientId,
+      expected_server_id: expectedServer,
+      expected_client_id: expectedClient,
+      server_matches: serverMatches,
+      client_matches: clientMatches,
+      reason: sourceOk ? 'bound' : 'source_mismatch',
+    };
+  }
+
+  const ownerMatches = Boolean(target) && String(observedOwner) === String(target);
+  const verified = ownerMatches && sourceOk;
+
   await pg.query(
     'UPDATE pilot_tickets SET acceptance_status = $2, readback_result = $3, updated_at = NOW() WHERE ticket_id = $1',
-    [ticketId, verified ? 'verified' : 'mismatch', JSON.stringify({ observed_owner: observedOwner, expected_owner: target, call_id: callId, at: new Date().toISOString() })]
+    [
+      ticketId,
+      verified ? 'verified' : (ownerMatches ? 'unverified_source' : 'mismatch'),
+      JSON.stringify({
+        observed_owner: observedOwner,
+        expected_owner: target,
+        call_id: callId,
+        source: sourceDetail,
+        at: new Date().toISOString(),
+      }),
+    ]
   );
-  await journal(ticketId, verified ? 'readback_verified' : 'readback_mismatch', { observed_owner: observedOwner, expected_owner: target, call_id: callId });
+  await journal(
+    ticketId,
+    verified ? 'readback_verified' : (ownerMatches ? 'readback_untrusted_source' : 'readback_mismatch'),
+    { observed_owner: observedOwner, expected_owner: target, call_id: callId, source: sourceDetail }
+  );
   if (verified) {
     const current = await getTicket(ticketId);
     if (current.status === 'verifying') {
@@ -694,7 +838,10 @@ async function checkReadbackAndComplete(ticketId) {
     [ticketId]
   );
   if (rows.length > 0) {
-    await recordReadback(ticketId, readbackOwnerFromCall(rows[0]), rows[0].id);
+    await recordReadback(ticketId, readbackOwnerFromCall(rows[0]), rows[0].id, {
+      serverId: rows[0].server_id,
+      clientId: rows[0].client_id,
+    });
   }
 }
 
@@ -812,11 +959,24 @@ export async function answerWaitingCard(ticketId, { text, by = 'xclaw-pilot' } =
   const answeredOwner = /负责人(?:改为|改成|→|[:：])?\s*([A-Za-z0-9_.@-]+)/.exec(String(text))?.[1] || null;
   if (answeredOwner) {
     const pg = getPostgres();
-    await pg.query(
-      'UPDATE pilot_tickets SET target_owner = $2, updated_at = NOW() WHERE ticket_id = $1',
+    // 018：人工代答改目标同样要抬版本（与入站事件一致），
+    // 否则代答之后旧审批仍会按旧目标执行。
+    const updated = await pg.query(
+      `UPDATE pilot_tickets
+       SET target_owner = $2,
+           target_owner_version = target_owner_version + CASE WHEN target_owner IS DISTINCT FROM $2 THEN 1 ELSE 0 END,
+           updated_at = NOW()
+       WHERE ticket_id = $1
+       RETURNING target_owner_version`,
       [ticketId, answeredOwner]
     );
-    await journal(ticketId, 'info_updated', { event_key: null, target_owner_set: true, source: 'pilot_answer', by });
+    await journal(ticketId, 'info_updated', {
+      event_key: null,
+      target_owner_set: true,
+      source: 'pilot_answer',
+      by,
+      target_owner_version: updated.rows[0]?.target_owner_version,
+    });
   }
   await journal(ticketId, 'answered_via_pilot', { card: card.id, by });
   return formatResponse(true, { card_id: card.id, answered: true, target_owner_set: answeredOwner });

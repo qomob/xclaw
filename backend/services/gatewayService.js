@@ -510,13 +510,55 @@ export function selectPolicy(policies, serverId, toolName) {
     return (a.action === 'deny' ? 0 : 1) - (b.action === 'deny' ? 0 : 1);
   });
 
-  const selected = scored.find(p => p.action === 'deny' && isAdminPolicy(p))
-    || scored.find(p => p.action === 'deny')
-    || scored.find(p => p.action === 'approve' && isAdminPolicy(p))
-    || scored[0];
+  // 默认动作是全局 floor 的一部分（016 阶段四修复）。
+  //
+  // 此前的实现只在「没有任何策略命中」时才看 GATEWAY_DEFAULT_ACTION，
+  // 于是 GATEWAY_DEFAULT_ACTION=deny 的语义被削弱成「没配策略时拒绝」：
+  // 普通 Agent 给自己建一条 client 级 allow，就能在默认拒绝的部署里调到工具。
+  // 默认拒绝应当是「除非被授权，否则一律拒绝」，因此它必须参与最终裁决：
+  //   - default=deny：命中 allow 也需要一条显式的管理员 allow 授权
+  //   - default=allow：allow 直接生效（原有语义）
+  const defaultAction = process.env.GATEWAY_DEFAULT_ACTION === 'deny' ? 'deny' : 'allow';
+  const adminAllow = scored.find(p => p.action === 'allow' && isAdminPolicy(p));
+
+  // 1) 任何 deny 具有最高优先级（管理员 deny 与自助 deny 都是「明确禁止」）
+  const denyPolicy = scored.find(p => p.action === 'deny' && isAdminPolicy(p))
+    || scored.find(p => p.action === 'deny');
+
+  if (denyPolicy) {
+    return buildDecision(denyPolicy, 'deny', toolName);
+  }
+
+  // 2) approve 比 allow 更严，且「需审批」不等于「被拒绝」：
+  //    必须在默认拒绝判定之前处理，否则管理员要求审批的工具会被 default=deny 直接拒掉。
+  const adminApprove = scored.find(p => p.action === 'approve' && isAdminPolicy(p));
+  if (adminApprove) {
+    return buildDecision(adminApprove, 'approve', toolName);
+  }
+  const anyApprove = scored.find(p => p.action === 'approve');
+  if (anyApprove) {
+    return buildDecision(anyApprove, 'approve', toolName);
+  }
+
+  // 3) 默认拒绝 + 只有自助 allow（无管理员 allow）→ 拒绝。
+  //    默认拒绝应当是「除非被授权，否则一律拒绝」，不能被调用方自己建的 allow 打开。
+  if (defaultAction === 'deny' && !adminAllow) {
+    return {
+      action: 'deny',
+      risk_level: classifyRisk(toolName),
+      cost_per_call: 0,
+      max_calls_per_day: 0,
+      policy_id: null,
+      required_by: 'owner',
+      reason: 'default_deny_until_admin_allow',
+    };
+  }
+
+  // 4) 其余情况：取评分最高者（可能是自助 allow）
+  const selected = adminAllow || scored[0];
   if (!selected) {
     return {
-      action: process.env.GATEWAY_DEFAULT_ACTION === 'deny' ? 'deny' : 'allow',
+      action: defaultAction,
       risk_level: classifyRisk(toolName),
       cost_per_call: 0,
       max_calls_per_day: 0,
@@ -524,16 +566,18 @@ export function selectPolicy(policies, serverId, toolName) {
       required_by: 'owner',
     };
   }
+  return buildDecision(selected, normalizeAction(selected.action), toolName);
+}
 
-  const p = selected;
-  const isAdminConstraint = isAdminPolicy(p) && ['deny', 'approve'].includes(p.action);
+function buildDecision(policy, action, toolName) {
+  const isAdminConstraint = isAdminPolicy(policy) && ['deny', 'approve'].includes(action);
   return {
-    action: normalizeAction(p.action),
-    risk_level: normalizeRisk(p.risk_level || classifyRisk(toolName)),
-    cost_per_call: num(p.cost_per_call),
-    max_calls_per_day: parseInt(p.max_calls_per_day, 10) || 0,
-    policy_id: p.id,
-    description: p.description,
+    action,
+    risk_level: normalizeRisk(policy.risk_level || classifyRisk(toolName)),
+    cost_per_call: num(policy.cost_per_call),
+    max_calls_per_day: parseInt(policy.max_calls_per_day, 10) || 0,
+    policy_id: policy.id,
+    description: policy.description,
     // 管理员强制的 deny/approve：审批只能由管理员决定；自助策略产生的审批资源所有者可自批
     required_by: isAdminConstraint ? 'admin' : 'owner',
   };

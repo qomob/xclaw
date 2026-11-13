@@ -1,9 +1,12 @@
 import axios from 'axios';
 
-// 测试 API 基础 URL
-const API_BASE_URL = 'http://localhost:8081';
+// 集成测试基址：必须显式指定（见 guard.js 的事故背景说明）。
+// 默认不跑，避免误打开发者本地或生产服务。
+import { INTEGRATION_BASE_URL, describeIntegration } from '../support/integrationGuard.js';
 
-describe('API Integration Tests', () => {
+const API_BASE_URL = INTEGRATION_BASE_URL;
+
+describeIntegration('API Integration Tests', () => {
   let testAgentId;
 
   test('should get health status', async () => {

@@ -396,9 +396,25 @@ function redactForLog(value, depth = 0) {
   return value;
 }
 
-// 非执行失败（网络层）统一落日志：参数/结果按写侧同一规则脱敏
-async function logFailedInvocation(serverId, toolName, params, errorMessage, callerId, durationMs) {
+// 从 MCP 工具错误结果里取出可读错误文本。
+// 标准形状：result.content = [{type:'text', text:'...'}, ...]，可多条。
+function extractToolErrorText(result) {
   try {
+    if (!result || typeof result !== 'object') return null;
+    const content = Array.isArray(result.content) ? result.content : [];
+    const texts = content
+      .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+      .map((item) => item.text.trim());
+    if (texts.length > 0) return texts.join(' | ').slice(0, 1000);
+    if (typeof result.message === 'string') return result.message.slice(0, 1000);
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// 非执行失败（网络层）统一落日志：参数/结果按写侧同一规则脱敏
+async function logFailedInvocation(serverId, toolName, params, errorMessage, callerId, durationMs) {  try {
     const pg = getPostgres();
     await pg.query(
       `INSERT INTO mcp_invocation_logs (server_id, tool_name, params, result, status, caller_id, duration_ms)
@@ -476,9 +492,20 @@ export async function invokeMCPServer(server, toolName, params, callerId) {
 
     let invocationStatus = 'success';
     let resultData = null;
+    // toolError：MCP 规范里「工具执行失败」通过 result.isError=true 表达，
+    // 不是 JSON-RPC error。此前只看 responseBody.error，于是
+    // result.isError=true（下游明确没执行成功）被当成 success：
+    // Gateway 记为成功、消耗审批、工单进入验收流程。
+    let toolError = null;
 
     if (response.ok && !responseBody.error) {
       resultData = responseBody.result || responseBody;
+      // 逐层判定 isError：标准形状是 result.isError；部分实现直接放在顶层。
+      const isToolError = responseBody?.result?.isError === true || responseBody?.isError === true;
+      if (isToolError) {
+        invocationStatus = 'error';
+        toolError = extractToolErrorText(resultData) || 'Tool returned isError=true';
+      }
     } else {
       invocationStatus = 'error';
       resultData = responseBody.error || { message: `HTTP ${response.status}` };
@@ -507,7 +534,18 @@ export async function invokeMCPServer(server, toolName, params, callerId) {
     if (invocationStatus === 'success') {
       return formatResponse(true, { result: resultData, duration_ms: durationMs });
     }
-    return formatResponse(false, null, typeof resultData === 'string' ? resultData : resultData.message || 'Tool invocation failed');
+    // 工具级错误（isError=true）：下游已明确应答「执行失败」→ definitive，
+    // Gateway 可安全地按失败处理（退款/释放审批），不会造成二次变更。
+    if (toolError) {
+      return { success: false, error: toolError, definitive: true, tool_error: true, result: resultData };
+    }
+    // JSON-RPC 层 error / 非 2xx：下游明确拒绝或报错 → definitive（未执行成功）。
+    // 必须显式带上 definitive，否则 Gateway 的 `if (!result.definitive)` 会把它
+    // 误判为「结果不确定」而进入人工核查，让所有正常业务错误都堆到待核查队列。
+    const failureMessage = typeof resultData === 'string'
+      ? resultData
+      : resultData.message || 'Tool invocation failed';
+    return { success: false, error: failureMessage, definitive: true };
     } catch (error) {
       const durationMs = Date.now() - startTime;
 

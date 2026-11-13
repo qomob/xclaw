@@ -103,6 +103,57 @@ describe('016-1 策略权限单调性（管理员约束不可被自助策略覆�
   });
 });
 
+describe('016-1b 默认拒绝不能被自助策略打开（阶段四修复）', () => {
+  // 已复现缺陷：selectPolicy 只在「无任何策略命中」时才看 GATEWAY_DEFAULT_ACTION，
+  // 于是 GATEWAY_DEFAULT_ACTION=deny 的语义退化成「没配策略时拒绝」——
+  // 普通 Agent 给自己建一条 client 级 allow 就能在默认拒绝部署里调到工具。
+  const SELF_ALLOW = {
+    id: 'p-self', client_id: 'client-1', _clientMatch: true, server_id: null,
+    tool_pattern: '*', action: 'allow', risk_level: 'low', cost_per_call: 0, max_calls_per_day: 0,
+    created_by: 'owner-1',
+  };
+  const ADMIN_ALLOW = {
+    id: 'p-admin', client_id: null, server_id: null, tool_pattern: 'read_*',
+    action: 'allow', risk_level: 'low', cost_per_call: 0, max_calls_per_day: 0, created_by: null,
+  };
+
+  afterEach(() => { delete process.env.GATEWAY_DEFAULT_ACTION; });
+
+  test('default=deny + 仅自助 allow → 拒绝', () => {
+    process.env.GATEWAY_DEFAULT_ACTION = 'deny';
+    const d = selectPolicy([SELF_ALLOW], null, 'update_assignee');
+    expect(d.action).toBe('deny');
+    expect(d.reason).toBe('default_deny_until_admin_allow');
+  });
+
+  test('default=deny + 管理员显式 allow → 放行', () => {
+    process.env.GATEWAY_DEFAULT_ACTION = 'deny';
+    const d = selectPolicy([ADMIN_ALLOW, SELF_ALLOW], null, 'read_ticket');
+    expect(d.action).toBe('allow');
+    expect(d.policy_id).toBe('p-admin');
+  });
+
+  test('default=deny + 管理员 allow 但工单目标工具不匹配 → 仍拒绝', () => {
+    process.env.GATEWAY_DEFAULT_ACTION = 'deny';
+    const d = selectPolicy([ADMIN_ALLOW, SELF_ALLOW], null, 'update_assignee');
+    expect(d.action).toBe('deny');
+  });
+
+  test('default=allow 时自助 allow 正常生效（不回归）', () => {
+    delete process.env.GATEWAY_DEFAULT_ACTION;
+    const d = selectPolicy([SELF_ALLOW], null, 'update_assignee');
+    expect(d.action).toBe('allow');
+  });
+
+  test('default=deny + 管理员 approve → 审批且仅管理员可批', () => {
+    process.env.GATEWAY_DEFAULT_ACTION = 'deny';
+    const adminApprove = { ...ADMIN_ALLOW, id: 'p-appr', tool_pattern: 'update_*', action: 'approve', risk_level: 'high' };
+    const d = selectPolicy([SELF_ALLOW, adminApprove], null, 'update_assignee');
+    expect(d.action).toBe('approve');
+    expect(d.required_by).toBe('admin');
+  });
+});
+
 describe('016-2 审批绑定升级与强制重批', () => {
   beforeEach(() => {
     __resetForTesting();

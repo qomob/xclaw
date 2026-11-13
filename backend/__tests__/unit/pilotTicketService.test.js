@@ -50,7 +50,7 @@ const { __resetForTesting, recordInboundEvent, transitionTicket, recordReadback,
 // 试点表路由：维护一个极小的内存投影
 function pilotRouter(state) {
   return async (sql, params = []) => {
-    if (sql.includes('CREATE TABLE') || sql.includes('CREATE INDEX')) return { rows: [] };
+    if (sql.includes('CREATE TABLE') || sql.includes('CREATE INDEX') || sql.includes('ALTER TABLE')) return { rows: [] };
     // 入站事件去重
     if (sql.includes('INSERT INTO pilot_ticket_events')) {
       const key = params[1];
@@ -65,13 +65,6 @@ function pilotRouter(state) {
         status: 'received', status_reason: null, acceptance_status: 'pending', id: 'task-1',
       });
       return { rows: [state.tickets.get(params[0])] };
-    }
-    if (sql.includes('target_owner = COALESCE($4, target_owner)')) {
-      const t = state.tickets.get(params[0]);
-      if (t) {
-        if (params[3]) t.target_owner = params[3];
-      }
-      return { rows: [] };
     }
     if (sql.includes('UPDATE pilot_tickets SET acceptance_status')) {
       const t = state.tickets.get(params[0]);
@@ -93,7 +86,29 @@ function pilotRouter(state) {
       }
       return { rows: [] };
     }
-    if (sql.startsWith('BEGIN') || sql.startsWith('COMMIT') || sql.startsWith('ROLLBACK')) return { rows: [] };
+    // 内存投影也要有事务语义，否则回滚后 seenEvents 仍被污染，
+    // 后续同一 event_key 会被误判为重复（这正是真实 DB 不会发生的行为）。
+    if (sql.startsWith('BEGIN')) {
+      state.__snapshot = {
+        seenEvents: new Set(state.seenEvents),
+        tickets: new Map([...state.tickets].map(([k, v]) => [k, { ...v }])),
+        readbackCalls: [...state.readbackCalls],
+      };
+      return { rows: [] };
+    }
+    if (sql.startsWith('COMMIT')) {
+      delete state.__snapshot;
+      return { rows: [] };
+    }
+    if (sql.startsWith('ROLLBACK')) {
+      if (state.__snapshot) {
+        state.seenEvents = state.__snapshot.seenEvents;
+        state.tickets = state.__snapshot.tickets;
+        state.readbackCalls = state.__snapshot.readbackCalls;
+        delete state.__snapshot;
+      }
+      return { rows: [] };
+    }
     if (sql.includes('INSERT INTO pilot_ticket_journal')) return { rows: [] };
     if (sql.includes('SELECT * FROM pilot_tickets WHERE ticket_id = $1')) {
       const t = state.tickets.get(params[0]);
@@ -111,8 +126,35 @@ function pilotRouter(state) {
     if (sql.includes('FROM pilot_ticket_journal')) return { rows: [] };
     if (sql.includes('UPDATE pilot_ticket_events SET forwarded_event_no')) return { rows: [] };
     if (sql.includes('UPDATE pilot_tickets SET autoloop_event_no')) return { rows: [] };
-    if (sql.includes('gateway_client_id = COALESCE(gateway_client_id, $2)')) return { rows: [] };
+    // ticket.reply：更新业务字段并按「目标是否真实变化」抬版本（018 契约）
+    if (sql.includes('SET title = COALESCE($2, title)')) {
+      const t = state.tickets.get(params[0]);
+      if (!t) return { rows: [] };
+      if (params[1]) t.title = params[1];
+      if (params[2]) t.owner = params[2];
+      if (params[3]) {
+        const changed = String(t.target_owner ?? '') !== String(params[3]);
+        t.target_owner = params[3];
+        if (changed) t.target_owner_version = (t.target_owner_version || 0) + 1;
+      }
+      return { rows: [{ target_owner: t.target_owner, target_owner_version: t.target_owner_version || 0 }] };
+    }
+    // 019：这条 UPDATE 会真正落 gateway_client_id 与 detail.server_id，
+    // 验收时需要它们作为"可信来源"的期望值，因此 mock 必须如实写入 state。
+    if (sql.includes('gateway_client_id = COALESCE(gateway_client_id, $2)')) {
+      const ticketId = params?.[0];
+      const clientId = params?.[1];
+      const detailPatch = params?.[2] ? JSON.parse(params[2]) : {};
+      const ticket = state.tickets.get(ticketId);
+      if (ticket) {
+        ticket.gateway_client_id = ticket.gateway_client_id || clientId;
+        ticket.detail = { ...(ticket.detail || {}), ...detailPatch };
+      }
+      return { rows: [] };
+    }
     if (sql.includes('FROM pilot_tickets') && sql.includes('ORDER BY updated_at DESC')) return { rows: [] };
+    // requestReadback 会校验调用方是否 active；返回空表示"没有可用调用方"，跳过回读
+    if (sql.includes('FROM gateway_clients WHERE id = $1')) return { rows: [] };
     throw new Error(`unexpected query: ${sql}`);
   };
 }
@@ -182,15 +224,25 @@ describe('pilotTicketService', () => {
   });
 
   test('回读核对：负责人一致且处于 verifying → completed（验收以业务系统为准）', async () => {
-    state.tickets.set('T-1001', { ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed', target_owner: 'bob', acceptance_status: 'pending' });
-    const verified = await recordReadback('T-1001', 'bob', 'call-readback');
+    // 019：验收证据必须绑定 server + client（详情与 gateway_client_id 决定期望值）
+    state.tickets.set('T-1001', {
+      ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed',
+      target_owner: 'bob', acceptance_status: 'pending',
+      gateway_client_id: 'client-1', detail: { server_id: 'server-1' },
+    });
+    const evidence = { serverId: 'server-1', clientId: 'client-1' };
+    const verified = await recordReadback('T-1001', 'bob', 'call-readback', evidence);
     expect(verified).toBe(true);
     expect(state.tickets.get('T-1001').status).toBe('completed');
   });
 
   test('回读不一致：记录 mismatch，不结案', async () => {
-    state.tickets.set('T-1001', { ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed', target_owner: 'bob', acceptance_status: 'pending' });
-    const verified = await recordReadback('T-1001', 'mallory', 'call-readback');
+    state.tickets.set('T-1001', {
+      ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed',
+      target_owner: 'bob', acceptance_status: 'pending',
+      gateway_client_id: 'client-1', detail: { server_id: 'server-1' },
+    });
+    const verified = await recordReadback('T-1001', 'mallory', 'call-readback', { serverId: 'server-1', clientId: 'client-1' });
     expect(verified).toBe(false);
     expect(state.tickets.get('T-1001').status).toBe('verifying');
     expect(state.tickets.get('T-1001').acceptance_status).toBe('mismatch');
@@ -200,6 +252,7 @@ describe('pilotTicketService', () => {
     state.tickets.set('T-1001', { ticket_id: 'T-1001', status: 'executing', status_reason: null, target_owner: 'bob', acceptance_status: 'pending' });
     state.gatewayCalls['call-write'] = {
       id: 'call-write', tool_name: 'update_assignee', status: 'success',
+      server_id: 'server-1', client_id: 'client-1',
       params_redacted: { ticket_id: 'T-1001', new_owner: 'bob' }, idempotency_key: 'T-1001:bob',
     };
     await handleGatewayCallCompleted('call-write');
@@ -207,10 +260,52 @@ describe('pilotTicketService', () => {
 
     state.gatewayCalls['call-readback'] = {
       id: 'call-readback', tool_name: 'get_ticket', status: 'success',
+      server_id: 'server-1', client_id: 'client-1',
       params_redacted: { ticket_id: 'T-1001' },
       result_summary: { full: { ticket_id: 'T-1001', owner: 'bob' } },
     };
     await handleGatewayCallCompleted('call-readback');
+    expect(state.tickets.get('T-1001').status).toBe('completed');
+  });
+
+  test('伪造来源：另一服务返回相同目标值也不能结案（019）', async () => {
+    state.tickets.set('T-1001', {
+      ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed',
+      target_owner: 'bob', acceptance_status: 'pending',
+      gateway_client_id: 'client-1', detail: { server_id: 'server-1' },
+    });
+    // 另一个已注册服务（server-2）返回同样的目标值
+    const verified = await recordReadback('T-1001', 'bob', 'call-forged', {
+      serverId: 'server-2', clientId: 'client-1',
+    });
+    expect(verified).toBe(false);
+    expect(state.tickets.get('T-1001').status).toBe('verifying');
+    expect(state.tickets.get('T-1001').acceptance_status).toBe('unverified_source');
+  });
+
+  test('伪造调用方：同一服务但换调用方也不能结案（019）', async () => {
+    state.tickets.set('T-1001', {
+      ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed',
+      target_owner: 'bob', acceptance_status: 'pending',
+      gateway_client_id: 'client-1', detail: { server_id: 'server-1' },
+    });
+    const verified = await recordReadback('T-1001', 'bob', 'call-forged', {
+      serverId: 'server-1', clientId: 'client-evil',
+    });
+    expect(verified).toBe(false);
+    expect(state.tickets.get('T-1001').acceptance_status).toBe('unverified_source');
+  });
+
+  test('合法来源 + 目标一致才结案（019 正例）', async () => {
+    state.tickets.set('T-1001', {
+      ticket_id: 'T-1001', status: 'verifying', status_reason: 'write_executed',
+      target_owner: 'bob', acceptance_status: 'pending',
+      gateway_client_id: 'client-1', detail: { server_id: 'server-1' },
+    });
+    const verified = await recordReadback('T-1001', 'bob', 'call-ok', {
+      serverId: 'server-1', clientId: 'client-1',
+    });
+    expect(verified).toBe(true);
     expect(state.tickets.get('T-1001').status).toBe('completed');
   });
 
