@@ -18,11 +18,17 @@ if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
 fi
 
 INTERVAL="${BACKUP_INTERVAL_SECONDS:-86400}"
-echo "[backup-loop] started, interval=${INTERVAL}s"
+# 首次备份失败后的重试间隔：每日备份失败要在一小时内暴露，而不是等一整天
+RETRY_INTERVAL="${BACKUP_RETRY_SECONDS:-900}"
+echo "[backup-loop] started, interval=${INTERVAL}s, retry=${RETRY_INTERVAL}s"
 
 while true; do
+  # PG 与 Redis 分开判定：任一失败都要暴露，且都各自写结果摘要文件
+  PG_OK=0
+  REDIS_OK=0
   if bash ./scripts/backup-cron.sh; then
-    LATEST="$(ls -t database/backups/encrypted/*.enc 2>/dev/null | head -1 || true)"
+    PG_OK=1
+    LATEST="$(ls -t database/backups/encrypted/*.sql.enc 2>/dev/null | head -1 || true)"
     if [ -n "$LATEST" ] && [ -n "${BACKUP_UPLOAD_CMD:-}" ]; then
       echo "[backup-loop] uploading $LATEST"
       if ! sh -c "$BACKUP_UPLOAD_CMD" sh "$LATEST"; then
@@ -32,7 +38,22 @@ while true; do
       echo "[backup-loop] BACKUP_UPLOAD_CMD not set — encrypted backup kept locally only"
     fi
   else
-    echo "[backup-loop] WARN: backup-cron.sh failed" >&2
+    echo "[backup-loop] ERROR: postgres backup failed" >&2
   fi
-  sleep "$INTERVAL"
+
+  # Redis 备份：Agent API Key 只存这里，PG 备份救不回来（见 backup-redis.sh 头注释）
+  if bash ./scripts/backup-redis.sh; then
+    REDIS_OK=1
+  else
+    echo "[backup-loop] ERROR: redis backup failed" >&2
+  fi
+
+  if [ "$PG_OK" = "1" ] && [ "$REDIS_OK" = "1" ]; then
+    sleep "$INTERVAL"
+  else
+    # 备份失败：缩短重试间隔并保持容器 unhealthy。
+    # 只 WARN 后继续睡一整天，会让"备份坏了"整整一天无人发现。
+    echo "[backup-loop] ERROR: backup incomplete (pg=$PG_OK redis=$REDIS_OK) — retrying in ${RETRY_INTERVAL}s" >&2
+    sleep "$RETRY_INTERVAL"
+  fi
 done

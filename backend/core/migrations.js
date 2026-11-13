@@ -123,3 +123,42 @@ export async function rollbackMigrations(steps = 1) {
   }
   return rolledBack;
 }
+
+/**
+ * 就绪探针用的迁移状态快照。
+ *
+ * 健康检查不能只看 DB 连接通不通：迁移未完成时表结构可能缺列/缺表，
+ * 服务虽然能应答 /health 却会在真实请求上失败。这里对比
+ * 「磁盘上的迁移文件」与「schema_migrations 已应用记录」，给出明确结论。
+ *
+ * 返回 { ready, applied, expected, pending[] }；查询失败时 ready=false 并带 error。
+ */
+export async function getMigrationStatus() {
+  const files = migrationFiles();                       // 带 .sql 后缀
+  const expected = files.map(name => name.replace(/\.sql$/, ''));
+  try {
+    const pool = getPostgres();
+    const { rows } = await pool.query('SELECT name FROM schema_migrations');
+    // schema_migrations.name 存的是去掉 .sql 的名字；两侧都必须归一化后比对，
+    // 否则 pending 恒等于全部，就绪探针会永远报"未就绪"（实测踩到）。
+    const appliedSet = new Set(rows.map(r => String(r.name).replace(/\.sql$/, '')));
+    const pending = expected.filter(name => !appliedSet.has(name));
+    // applied 只统计「磁盘上仍存在且已应用」的，避免历史遗留行把计数抬高
+    const appliedOnDisk = expected.filter(name => appliedSet.has(name)).length;
+    return {
+      ready: pending.length === 0,
+      applied: appliedOnDisk,
+      expected: expected.length,
+      pending,
+    };
+  } catch (error) {
+    // schema_migrations 不存在（尚未跑迁移）或库不可达
+    return {
+      ready: false,
+      applied: 0,
+      expected: expected.length,
+      pending: expected,
+      error: error.message,
+    };
+  }
+}

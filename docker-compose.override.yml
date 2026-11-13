@@ -1,0 +1,29 @@
+# 部署覆盖：把 db 服务钉在有存量数据的 PostgreSQL 主版本上
+#
+# 背景（2026-11-13 实测）
+#   docker-compose.yml 声明 pgvector/pgvector:pg16，但现网数据目录是 PG15
+#   （可用 `docker exec xclaw-db cat /var/lib/postgresql/data/PG_VERSION` 确认）。
+#   db 容器自镜像改版后从未重建，所以一直在跑 PG15。
+#   若用 PG16 镜像启动 PG15 数据目录，PostgreSQL 直接拒绝：
+#       FATAL: database files are incompatible with server
+#   全站随即不可用。因此主版本必须与数据目录一致。
+#
+# 为什么单独成文件
+#   这份覆盖原先只存在于生产服务器的本地未跟踪文件里——换机、重装、
+#   `git clean`、或有人只拷 docker-compose.yml 时就会静默丢失，下一次
+#   `docker compose up -d` 即触发上述故障。纳入版本控制后，防护跟着代码走。
+#
+# 升级到 PG16 时怎么改（必须按顺序，不可直接改这里的标签）
+#   1) 停机窗口内用 PG15 客户端导出：
+#        docker compose exec -T db pg_dumpall -U postgres > /tmp/pg15.sql
+#   2) 新卷初始化 PG16，恢复数据：
+#        docker compose down
+#        docker volume create xclaw_pg16_data
+#        # 用 pg16 镜像挂新卷起库，再 psql -f /tmp/pg15.sql
+#   3) 校验：表数量、关键表行数、pgvector 扩展版本、`SELECT extversion`；
+#   4) 起 backend，跑 smoke-self-serve / smoke-security；
+#   5) 确认无误后，再把主 compose 的 db 镜像与本文件的钉版一起改到 pg16。
+#   在步骤 1–4 完成前，不要把这里的 pg15 改成 pg16。
+services:
+  db:
+    image: pgvector/pgvector:0.8.6-pg15-bookworm

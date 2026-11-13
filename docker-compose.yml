@@ -139,12 +139,16 @@ services:
     container_name: xclaw-maintenance
     restart: unless-stopped
     entrypoint: ["node", "workers/maintenanceWorker.js"]
-    # 覆盖 backend 镜像继承的 HEALTHCHECK（maintenance 不提供 HTTP 服务）
+    # 覆盖 backend 镜像继承的 HEALTHCHECK（maintenance 不提供 HTTP 服务）。
+    # 原先是 `process.exit(0)`——永远健康，进程活着但任务全卡死也发现不了。
+    # 改为读 worker 写的心跳（xclaw:maintenance:heartbeat，每 60s 续期，TTL 300s），
+    # 超过 5 分钟没续期即 unhealthy；同时校验最近一次 verification 任务成功。
     healthcheck:
-      test: ["CMD", "node", "-e", "process.exit(0)"]
-      interval: 30s
-      timeout: 5s
+      test: ["CMD", "node", "-e", "const R=require('ioredis');const c=new R({host:process.env.REDIS_HOST,port:process.env.REDIS_PORT,password:process.env.REDIS_PASSWORD,lazyConnect:true});c.connect().then(async()=>{const hb=await c.get('xclaw:maintenance:heartbeat');const t=await c.get('xclaw:maintenance:task:verification');await c.quit();if(!hb||!t)process.exit(1);const h=JSON.parse(hb);const v=JSON.parse(t);if(Date.now()-Date.parse(h.at)>300000)process.exit(1);if(!v.ok)process.exit(1);process.exit(0);}).catch(()=>process.exit(1));"]
+      interval: 120s
+      timeout: 15s
       retries: 3
+      start_period: 180s
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/xclaw
@@ -162,6 +166,8 @@ services:
       - MAINT_REPUTATION_INTERVAL=${MAINT_REPUTATION_INTERVAL:-1800000}
       - MAINT_DECAY_INTERVAL=${MAINT_DECAY_INTERVAL:-3600000}
       - MAINT_CLEANUP_INTERVAL=${MAINT_CLEANUP_INTERVAL:-86400000}
+      # 对账周期此前声明了代码默认值却未透传，.env 里写了也不生效
+      - MAINT_RECONCILE_INTERVAL=${MAINT_RECONCILE_INTERVAL:-3600000}
     depends_on:
       db:
         condition: service_healthy
@@ -187,10 +193,12 @@ services:
     restart: unless-stopped
     profiles: ["backup"]
     entrypoint: ["./scripts/backup-loop.sh"]
-    # 覆盖镜像继承的 backend HEALTHCHECK（本服务无 HTTP 端口）；
-    # 改为校验"48 小时内有新的加密备份"，备份循环卡死时能真实报警
+    # 覆盖镜像继承的 backend HEALTHCHECK（本服务无 HTTP 端口）。
+    # 两份备份都要有真实成功记录，且各文件非空：
+    #   - PostgreSQL：版本不匹配时会留下 0 字节产物，只看文件存在会误判
+    #   - Redis：Agent API Key 只存这里，PG 备份救不回来
     healthcheck:
-      test: ["CMD-SHELL", "find /database/backups/encrypted -name '*.enc' -mmin -2880 | grep -q ."]
+      test: ["CMD-SHELL", "node -e \"const fs=require('fs');const chk=(f)=>{if(!fs.existsSync(f))throw 0;const r=JSON.parse(fs.readFileSync(f,'utf8'));if(!r.ok)throw 0;if(Date.now()-Date.parse(r.at)>2880000)throw 0;if(!r.bytes||r.bytes<=0)throw 0;};chk('/database/backups/last-backup.json');chk('/database/backups/last-redis-backup.json');\""]
       interval: 60s
       timeout: 10s
       retries: 3
@@ -200,7 +208,12 @@ services:
       - BACKUP_ENCRYPTION_KEY=${BACKUP_ENCRYPTION_KEY:-}
       - BACKUP_DIR=/database/backups
       - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}
+      - BACKUP_RETRY_SECONDS=${BACKUP_RETRY_SECONDS:-900}
       - BACKUP_UPLOAD_CMD=${BACKUP_UPLOAD_CMD:-}
+      # Redis 备份：Agent API Key 只存在于 Redis，必须与 PG 一起备份
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     depends_on:
       db:
         condition: service_healthy

@@ -158,15 +158,68 @@ export class AlertManager {
 
     // 真实通知通道（Webhook）
     if (this.webhookUrl) {
-      try {
-        await safeFetch(this.webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event: 'alert', ...record }),
-        }, 5000);
-      } catch (err) {
-        logger.warn('[Alerts] Webhook notification failed', { error: err.message });
+      await this.deliverWebhook(record);
+    }
+  }
+
+  /**
+   * 外发告警并记录送达状态（016 阶段三）。
+   *
+   * 原实现只 await safeFetch 后 catch 打 warn：
+   *   - 不检查响应状态码，企业微信/钉钉返回 400/500 也算“已发送”
+   *   - 失败不落任何状态，从外部无法判断“告警通道是否真的通”
+   * 现在：
+   *   - 非 2xx 视为失败
+   *   - 成功/失败都写 Redis `xclaw:alerts:delivery`（ok/at/status/error/consecutive_failures）
+   *   - 连续失败计数递增，恢复后归零；/health 与管理员接口可读
+   */
+  async deliverWebhook(record) {
+    const startedAt = Date.now();
+    let outcome;
+    try {
+      // 告警接收端有时在企业内网（自建 Alertmanager / 内部网关）。
+      // 默认走 SSRF 防护（拒绝私网地址）；需要内网投递时由运维显式设置
+      // ALERT_WEBHOOK_ALLOW_PRIVATE=true 开启——与 mcp_servers.allow_private 同模式，
+      // 不默认放开，避免把 SSRF 防护整体削弱。
+      const allowPrivate = process.env.ALERT_WEBHOOK_ALLOW_PRIVATE === 'true';
+      const response = await safeFetch(this.webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'alert', ...record }),
+      }, 5000, { allowPrivate });
+      if (response && (response.status < 200 || response.status >= 300)) {
+        outcome = { ok: false, status: response.status, error: `HTTP ${response.status}` };
+      } else {
+        outcome = { ok: true, status: response?.status ?? null };
       }
+    } catch (err) {
+      outcome = { ok: false, status: null, error: err.message };
+    }
+
+    const durationMs = Date.now() - startedAt;
+    if (!outcome.ok) {
+      logger.warn('[Alerts] Webhook notification failed', outcome);
+    }
+
+    // 送达状态落 Redis，供 /health 与管理员接口读取
+    try {
+      const redis = getRedis();
+      const KEY = 'xclaw:alerts:delivery';
+      const prevRaw = await redis.get(KEY);
+      const prev = prevRaw ? JSON.parse(prevRaw) : null;
+      // 连续失败计数：同一类失败累积，成功即归零
+      const consecutiveFailures = outcome.ok ? 0 : (prev?.consecutive_failures || 0) + 1;
+      await redis.set(KEY, JSON.stringify({
+        ok: outcome.ok,
+        at: new Date().toISOString(),
+        status: outcome.status,
+        error: outcome.error || null,
+        duration_ms: durationMs,
+        consecutive_failures: consecutiveFailures,
+        rule: record?.rule || record?.type || null,
+      }), 'EX', 30 * 86400);
+    } catch (err) {
+      logger.warn('[Alerts] Failed to persist delivery status', { error: err.message });
     }
   }
 

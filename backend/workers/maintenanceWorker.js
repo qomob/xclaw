@@ -33,16 +33,69 @@ async function releaseLock(task) {
   } catch (_) {}
 }
 
+// 016 阶段三：维护进程心跳 + 每个任务最近一次成功/失败时间。
+//
+// 之前维护进程只有日志，没有可被外部观测的状态：进程活着但某个任务持续失败
+// （或定时器被长时间阻塞）时，从外部完全看不出来。这里把状态写进 Redis：
+//   xclaw:maintenance:heartbeat        { instance, at, startedAt, intervals }  TTL 3×最长周期
+//   xclaw:maintenance:task:<task>      { at, ok, durationMs, error? }           TTL 3×该任务周期
+// 供 /health 与告警读取。写入失败不影响任务本身。
+const HEARTBEAT_KEY = 'xclaw:maintenance:heartbeat';
+const TASK_KEY_PREFIX = 'xclaw:maintenance:task:';
+const STARTED_AT = new Date().toISOString();
+
+function ttlFor(intervalMs) {
+  // 保留 3 个周期，足以判断「该跑没跑」；最长不超过 30 天
+  return Math.max(Math.min(Math.ceil((intervalMs * 3) / 1000), 30 * 86400), 60);
+}
+
+async function recordHeartbeat() {
+  try {
+    const redis = getRedis();
+    await redis.set(
+      HEARTBEAT_KEY,
+      JSON.stringify({ instance: INSTANCE_ID, at: new Date().toISOString(), startedAt: STARTED_AT, intervals: INTERVALS }),
+      'EX',
+      300
+    );
+  } catch (err) {
+    logger.warn('[Maintenance] Heartbeat write failed', { error: err.message });
+  }
+}
+
+async function recordTaskResult(task, ok, durationMs, error) {
+  try {
+    const redis = getRedis();
+    const intervalMs = INTERVALS[task] || 3600000;
+    await redis.set(
+      `${TASK_KEY_PREFIX}${task}`,
+      JSON.stringify({
+        at: new Date().toISOString(),
+        ok,
+        durationMs,
+        ...(error ? { error } : {}),
+      }),
+      'EX',
+      ttlFor(intervalMs)
+    );
+  } catch (err) {
+    logger.warn('[Maintenance] Task status write failed', { task, error: err.message });
+  }
+}
+
 async function runWithLock(task, fn) {
   if (!(await acquireLock(task))) {
     logger.info('[Maintenance] Skipped (locked by another instance)', { task });
     return;
   }
+  const startedAt = Date.now();
   try {
     await fn();
     logger.info('[Maintenance] Completed', { task });
+    await recordTaskResult(task, true, Date.now() - startedAt, null);
   } catch (err) {
     logger.error('[Maintenance] Failed', { task, error: err.message });
+    await recordTaskResult(task, false, Date.now() - startedAt, err.message);
   } finally {
     await releaseLock(task);
   }
@@ -123,6 +176,12 @@ async function main() {
   await initRedis();
 
   logger.info('[Maintenance] Worker started', { instance: INSTANCE_ID, intervals: INTERVALS });
+
+  // 心跳：启动即写一次，此后每 60s 续期。
+  // 用独立定时器而不是在任务里写——某个任务卡住时心跳仍能反映"进程活着但任务没进展"。
+  await recordHeartbeat();
+  const heartbeatTimer = setInterval(recordHeartbeat, 60000);
+  heartbeatTimer.unref?.();
 
   // 启动后立即执行一轮，之后按周期执行
   await runWithLock('reputation', runReputation);

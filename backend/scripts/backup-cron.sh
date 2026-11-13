@@ -38,6 +38,14 @@ OUT="${ENC_DIR}/$(basename "${LATEST%.sql}").sql.enc"
 openssl enc -aes-256-cbc -pbkdf2 -salt -pass "env:BACKUP_ENCRYPTION_KEY" \
   -in "${LATEST}" -out "${OUT}"
 
+# 加密产物校验：空文件视为失败。
+# 0 字节备份比没有备份更危险——它会让监控与人工都以为有可恢复数据。
+if [ ! -s "${OUT}" ]; then
+  echo "错误: 加密备份为空 (${OUT})" >&2
+  rm -f "${OUT}" "${LATEST}"
+  exit 1
+fi
+
 # 清理明文与 7 天前的加密备份
 rm -f "${LATEST}"
 find "${ENC_DIR}" -name '*.enc' -mtime +7 -delete

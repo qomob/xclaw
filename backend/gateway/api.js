@@ -7,6 +7,8 @@ import { registerSkill, getSkill, searchSkills, getNodeSkills, getSkillCategorie
 import { routeTask, getTaskStatus, completeTask, updateTaskStatus, createTask, listTasks, getTaskLogs } from '../router/taskRouter.js';
 import { formatResponse, validateParams, resolveClientIp } from '../core/utils.js';
 import { getRedis, checkPostgresHealth, checkRedisHealth, getPostgres } from '../core/dependencies.js';
+import { getMigrationStatus } from '../core/migrations.js';
+import alertManager from '../monitoring/alerts.js';
 import { createRedisRateLimitStore } from '../core/rateLimitStore.js';
 import topologyService from '../services/topologyService.js';
 import authService from '../services/authService.js';
@@ -1005,21 +1007,138 @@ router.post('/v1/ai/embed', verifyApiKey, async (req, res) => {
 });
 
 // 健康检查
+// 健康检查分两层（016 阶段三：
+//   - 存活（liveness）：DB / Redis 客户端能应答。浏览器与服务探活沿用此结论。
+//   - 就绪（readiness）：额外要求迁移已完成。迁移未完成时表结构可能缺列，
+//     服务能应答却会在真实请求上失败，因此 /health 明确区分这两种状态。
+// 向后兼容：原有 status/services/timestamp 字段语义不变；
+// 新增 ready / migrations 供部署流水线与探针判断「能否接流量」。
+//   GET /health?ready=1  仅就绪时返回 200（供 K8s readinessProbe / LB 健康检查）
 router.get('/health', async (req, res) => {
   const dbStatus = await checkPostgresHealth();
   const redisStatus = await checkRedisHealth();
-  const isHealthy = dbStatus && redisStatus;
+
+  let migrationStatus;
+  try {
+    migrationStatus = await getMigrationStatus();
+  } catch (error) {
+    migrationStatus = { ready: false, applied: 0, expected: 0, pending: [], error: error.message };
+  }
+
+  const servicesUp = dbStatus && redisStatus;
+  // 库不可达时不去断言「迁移没跑完」——那只会放大噪音
+  const migrationsReady = dbStatus ? migrationStatus.ready : false;
+  const ready = servicesUp && migrationsReady;
 
   const healthInfo = {
-    status: isHealthy ? 'ok' : 'degraded',
+    status: servicesUp ? 'ok' : 'degraded',
+    ready,
     services: {
       database: dbStatus ? 'up' : 'down',
       redis: redisStatus ? 'up' : 'down'
     },
+    migrations: {
+      ready: migrationsReady,
+      applied: migrationStatus.applied,
+      expected: migrationStatus.expected,
+      // 只暴露未完成的数量与最近几项，避免把完整清单当公开信息
+      pending_count: Array.isArray(migrationStatus.pending) ? migrationStatus.pending.length : null,
+      pending_sample: Array.isArray(migrationStatus.pending) ? migrationStatus.pending.slice(0, 5) : [],
+      ...(migrationStatus.error ? { error: migrationStatus.error } : {}),
+    },
     timestamp: new Date().toISOString()
   };
 
-  res.status(isHealthy ? 200 : 503).json(healthInfo);
+  // ?ready=1：就绪探针语义（迁移未完成即 503，不进负载均衡）
+  const readinessOnly = req.query.ready === '1' || req.query.ready === 'true';
+  const statusCode = readinessOnly ? (ready ? 200 : 503) : (servicesUp ? 200 : 503);
+  res.status(statusCode).json(healthInfo);
+});
+
+// 告警通道自检（管理员）：真发一条测试告警并返回送达结果。
+// 「告警配置了」不等于「告警能送达」——这条端点用来在部署验收时实证外发通道，
+// 而不是等到真实故障时才发现 webhook 401/超时。
+// 直线故障（ALERT_WEBHOOK_URL 未配置）也明确返回，避免静默降级。
+router.post('/v1/admin/alerts/test', verifyApiKey, requireAdmin, async (req, res) => {
+  const configured = Boolean(process.env.ALERT_WEBHOOK_URL);
+  if (!configured) {
+    return res.status(503).json({
+      success: false,
+      error: 'ALERT_WEBHOOK_URL is not configured — alerts stay in Redis and /ws only',
+    });
+  }
+  try {
+    // 直接走 _dispatch 的真实外发路径，确保测的是生产同一条链路
+    await alertManager._dispatch({
+      rule: 'manual_test',
+      severity: 'info',
+      message: req.body?.message || 'Deployment acceptance test alert',
+      triggered_by: req.agentId || 'admin',
+    });
+    const redis = getRedis();
+    const deliveryRaw = await redis.get('xclaw:alerts:delivery');
+    const delivery = deliveryRaw ? JSON.parse(deliveryRaw) : null;
+    const delivered = delivery?.ok === true;
+    return res.status(delivered ? 200 : 502).json({
+      success: delivered,
+      data: { configured, delivery },
+      ...(delivered ? {} : { error: 'Alert webhook delivery failed — see delivery.error' }),
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 告警送达状态（管理员）：只读，用于值班面板与巡检
+router.get('/v1/admin/alerts/delivery', verifyApiKey, requireAdmin, async (_req, res) => {
+  try {
+    const redis = getRedis();
+    const raw = await redis.get('xclaw:alerts:delivery');
+    const delivery = raw ? JSON.parse(raw) : null;
+    res.json({
+      success: true,
+      data: {
+        configured: Boolean(process.env.ALERT_WEBHOOK_URL),
+        last_delivery: delivery,
+        // 连续失败 3 次以上视为通道实质性故障
+        degraded: (delivery?.consecutive_failures || 0) >= 3,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+// 返回每个任务最近一次成功/失败时间与耗时；超过 3 个周期未更新即 stale。
+router.get('/v1/admin/maintenance/status', verifyApiKey, requireAdmin, async (_req, res) => {
+  try {
+    const redis = getRedis();
+    const raw = await redis.get('xclaw:maintenance:heartbeat');
+    const heartbeat = raw ? JSON.parse(raw) : null;
+    const tasks = ['reputation', 'decay', 'cleanup', 'verification', 'reconcile'];
+    const now = Date.now();
+    const taskStatus = {};
+    for (const task of tasks) {
+      const taskRaw = await redis.get(`xclaw:maintenance:task:${task}`);
+      const parsed = taskRaw ? JSON.parse(taskRaw) : null;
+      const ageMs = parsed?.at ? now - Date.parse(parsed.at) : null;
+      taskStatus[task] = parsed
+        ? { ...parsed, age_ms: ageMs }
+        : { missing: true, age_ms: null };
+    }
+    const heartbeatAgeMs = heartbeat?.at ? now - Date.parse(heartbeat.at) : null;
+    res.json({
+      success: true,
+      data: {
+        heartbeat,
+        heartbeat_age_ms: heartbeatAgeMs,
+        // 心跳超过 5 分钟未续期即认为维护进程已停摆（它每 60s 续期）
+        heartbeat_stale: heartbeatAgeMs === null || heartbeatAgeMs > 5 * 60 * 1000,
+        tasks: taskStatus,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 // ==========================================
