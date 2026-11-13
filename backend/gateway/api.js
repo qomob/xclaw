@@ -2729,6 +2729,12 @@ import gatewayRoutes from './gatewayRoutes.js';
 router.use(gatewayRoutes);
 
 // ============================================
+// 工单试点（Agent 后台处理异常工单）
+// ============================================
+import pilotRoutes from './pilotRoutes.js';
+router.use(pilotRoutes);
+
+// ============================================
 // A2A 协议路由 (Phase 11)
 // ============================================
 import a2aRoutes from './a2aRoutes.js';

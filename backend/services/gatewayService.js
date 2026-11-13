@@ -94,6 +94,10 @@ async function ensureTables() {
       server_id UUID,
       tool_name VARCHAR(255) NOT NULL,
       params_redacted JSONB NOT NULL DEFAULT '{}',
+      -- 014 审批加固：有效期 / 参数绑定哈希 / 执行领取时间（与 014_gateway_approval_hardening.sql 保持同构）
+      expires_at TIMESTAMPTZ,
+      params_hash VARCHAR(64),
+      claimed_at TIMESTAMPTZ,
       status VARCHAR(20) NOT NULL DEFAULT 'pending',
       requested_at TIMESTAMP DEFAULT NOW(),
       decided_at TIMESTAMP,
@@ -102,6 +106,8 @@ async function ensureTables() {
     );
     CREATE INDEX IF NOT EXISTS idx_gateway_approvals_status ON gateway_approvals(status, requested_at DESC);
     CREATE INDEX IF NOT EXISTS idx_gateway_approvals_client ON gateway_approvals(client_id, requested_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_gateway_approvals_expiry
+      ON gateway_approvals(status, expires_at) WHERE expires_at IS NOT NULL;
   `);
   _tablesInitialized = true;
 }
@@ -109,6 +115,35 @@ async function ensureTables() {
 function num(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+// ============================================
+// 审批加固（014）：有效期 / 参数绑定 / 并发领取
+// ============================================
+
+// 审批有效期（毫秒）。默认 1 小时；GATEWAY_APPROVAL_TTL_SECONDS 显式设置时生效，0 表示不设有效期。
+function approvalTtlMs() {
+  const raw = Number(process.env.GATEWAY_APPROVAL_TTL_SECONDS);
+  if (!Number.isFinite(raw) || raw < 0) return 3600 * 1000;
+  return Math.min(raw, 604800) * 1000; // 上限 7 天
+}
+
+// 规范化 JSON：键递归排序后序列化，保证同一参数集合哈希稳定
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    return Object.keys(value).sort().reduce((acc, key) => {
+      acc[key] = canonicalize(value[key]);
+      return acc;
+    }, {});
+  }
+  return value;
+}
+
+// 参数绑定哈希：对脱敏后参数做规范化 sha256。
+// 用脱敏形式是为了不在库里留低熵秘密的暴力破解预言机；非秘密业务字段（目标、参数值）完整参与绑定。
+function canonicalParamsHash(params) {
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(params ?? {}))).digest('hex');
 }
 
 function publicClient(row) {
@@ -680,7 +715,7 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
     const server = serverResult.data;
     if (server.status !== 'active') return formatResponse(false, null, 'MCP Server is not active');
 
-    // 3. 审批令牌校验（批准后调用方重试，参数不落库）
+    // 3. 审批令牌校验（状态 → 有效期 → 参数/目标绑定 → 工具匹配）
     let approval = null;
     if (approvalId) {
       const { rows } = await pg.query(
@@ -691,6 +726,33 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
       approval = rows[0];
       if (approval.status !== 'approved') {
         return formatResponse(false, null, `Approval is ${approval.status}`);
+      }
+      if (approval.expires_at && new Date(approval.expires_at).getTime() <= Date.now()) {
+        await pg.query(
+          `UPDATE gateway_approvals SET status = 'expired'
+           WHERE id = $1 AND status = 'approved'`,
+          [approval.id]
+        );
+        await pg.query(
+          `UPDATE gateway_calls SET status = 'denied', decision = 'deny', reason = 'approval_expired', completed_at = NOW()
+           WHERE id = $1 AND status IN ('approved', 'pending')`,
+          [approval.call_id]
+        );
+        return formatResponse(false, null, 'Approval expired');
+      }
+      // 批准后替换目标或参数必须失败：重试参数的绑定哈希与批准时不一致即拒绝
+      // （旧行 params_hash 为 NULL 时不绑定，保持历史审批可回放）
+      if (approval.params_hash) {
+        const submitted = canonicalParamsHash(redactParams(params || {}));
+        if (submitted !== approval.params_hash) {
+          eventBus.emit('gateway.approval.params_mismatch', {
+            approval_id: approval.id,
+            call_id: approval.call_id,
+            client_id: client.id,
+            tool_name: toolName,
+          }, { sourceId: client.owner_id || null });
+          return formatResponse(false, null, 'Approval params mismatch');
+        }
       }
       if (String(approval.server_id) !== String(serverId) || approval.tool_name !== toolName) {
         return formatResponse(false, null, 'Approval does not match this tool call');
@@ -750,11 +812,21 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         [client.id, serverId, toolName, policy.risk_level, JSON.stringify(redacted), idempotencyKey || null]
       );
       const call = callInsert.rows[0];
+      const ttlMs = approvalTtlMs();
       const approvalInsert = await pg.query(
-        `INSERT INTO gateway_approvals (call_id, client_id, server_id, tool_name, params_redacted)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO gateway_approvals
+           (call_id, client_id, server_id, tool_name, params_redacted, params_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *`,
-        [call.id, client.id, serverId, toolName, JSON.stringify(redacted)]
+        [
+          call.id,
+          client.id,
+          serverId,
+          toolName,
+          JSON.stringify(redacted),
+          canonicalParamsHash(redacted),
+          ttlMs > 0 ? new Date(Date.now() + ttlMs) : null,
+        ]
       );
       const approvalRow = approvalInsert.rows[0];
       await pg.query('UPDATE gateway_calls SET approval_id = $1 WHERE id = $2', [approvalRow.id, call.id]);
@@ -775,6 +847,7 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
           approval_id: approvalRow.id,
           decision: 'approve',
           risk_level: policy.risk_level,
+          expires_at: approvalRow.expires_at,
           retry_with: { approval_id: approvalRow.id },
         },
       };
@@ -806,6 +879,18 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
     const startedAt = Date.now();
     let callId;
     if (approval) {
+      // 8a. 原子领取审批：并发重放同一 approval_id 只放行一个执行（成功置 used，失败退回 approved 供重试）
+      const claimed = await pg.query(
+        `UPDATE gateway_approvals
+         SET status = 'executing', claimed_at = NOW()
+         WHERE id = $1 AND client_id = $2 AND status = 'approved'
+           AND (expires_at IS NULL OR expires_at > NOW())
+         RETURNING id`,
+        [approval.id, client.id]
+      );
+      if (claimed.rows.length === 0) {
+        return formatResponse(false, null, 'Approval already claimed, used or expired');
+      }
       callId = approval.call_id;
       await pg.query(
         `UPDATE gateway_calls
@@ -850,11 +935,11 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
         [callId, JSON.stringify(packed), durationMs]
       );
 
-      // 审批单一次性使用：成功执行后立即作废，防止同一 approval_id 被重放
+      // 审批单一次性使用：执行成功后从 executing 置 used，防止同一 approval_id 被重放
       if (approval) {
         await pg.query(
           `UPDATE gateway_approvals SET status = 'used', decided_at = COALESCE(decided_at, NOW())
-           WHERE id = $1 AND status = 'approved'`,
+           WHERE id = $1 AND status = 'executing'`,
           [approval.id]
         );
       }
@@ -884,8 +969,15 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
       };
     }
 
-    // 失败：退回预扣预算，保留审计
+    // 失败：退回预扣预算，释放审批领取（同一 approval_id 可重试），保留审计
     await refundBudget(client.id, cost);
+    if (approval) {
+      await pg.query(
+        `UPDATE gateway_approvals SET status = 'approved', claimed_at = NULL
+         WHERE id = $1 AND status = 'executing'`,
+        [approval.id]
+      );
+    }
     await pg.query(
       `UPDATE gateway_calls
        SET status = 'error', result_summary = $2, duration_ms = $3, completed_at = NOW()
@@ -1099,6 +1191,34 @@ export async function decideApproval(approvalId, { approve, actorId = null, reas
     }
     if (approval.status !== 'pending') {
       return formatResponse(false, null, `Approval already ${approval.status}`);
+    }
+
+    // 有效期：过期审批不许再批（deliberately fail-closed；历史行 expires_at 为 NULL 不受影响）
+    if (approval.expires_at && new Date(approval.expires_at).getTime() <= Date.now()) {
+      const expired = await pg.query(
+        `UPDATE gateway_approvals
+         SET status = 'expired', decided_at = NOW(), reason = COALESCE(reason, 'approval_expired')
+         WHERE id = $1 AND status = 'pending'
+         RETURNING *`,
+        [approvalId]
+      );
+      if (expired.rows.length > 0) {
+        await pg.query(
+          `UPDATE gateway_calls
+           SET status = 'denied', decision = 'deny', reason = 'approval_expired', completed_at = NOW()
+           WHERE id = $1 AND status = 'pending'`,
+          [approval.call_id]
+        );
+        eventBus.emit('gateway.approval.decided', {
+          approval_id: approvalId,
+          call_id: approval.call_id,
+          client_id: approval.client_id,
+          tool_name: approval.tool_name,
+          status: 'expired',
+          decided_by: actorId || null,
+        }, { sourceId: actorId || null });
+        return formatResponse(false, null, 'Approval expired');
+      }
     }
 
     const status = approve ? 'approved' : 'rejected';

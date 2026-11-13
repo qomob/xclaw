@@ -39,6 +39,9 @@ import temporalClient from './workflows/temporalClient.js';
 import eventBus from './services/eventBus.js';
 import { startRetryProcessor } from './services/webhookService.js';
 
+// 工单试点同步器（Gateway 证据 + AutoLoop 轮次 → 业务任务状态）
+import pilotSyncService from './services/pilotSyncService.js';
+
 // Phase 11-12: A2A + Search V2
 import a2aService from './services/a2aService.js';
 import searchServiceV2 from './services/searchServiceV2.js';
@@ -114,7 +117,10 @@ const server = app.listen(port, config.server.host, async () => {
     
     // 初始化实时推送事件桥接
     realtimeEventBridge.initialize();
-    
+
+    // 工单试点：订阅 Gateway 证据事件 + 定时对账 AutoLoop 轮次
+    pilotSyncService.start();
+
     logger.info('All services initialized successfully');
   } catch (error) {
     logger.error('Error initializing services:', error);

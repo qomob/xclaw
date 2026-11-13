@@ -2,7 +2,26 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { request, getToken } from '../utils/api';
 import { useI18n } from '../i18n/LanguageContext';
 
-type Tab = 'overview' | 'clients' | 'policies' | 'audit' | 'approvals';
+type Tab = 'overview' | 'clients' | 'policies' | 'audit' | 'approvals' | 'pilot';
+
+type PilotTicket = {
+  ticket_id: string;
+  title: string | null;
+  owner: string | null;
+  target_owner: string | null;
+  status: string;
+  status_reason: string | null;
+  acceptance_status: string | null;
+  updated_at: string;
+};
+
+type PilotTrace = {
+  ticket: PilotTicket & { readback_result: { observed_owner?: string; expected_owner?: string } | null };
+  events: Array<{ id: string; event_key: string; event_type: string; forwarded_event_no: number | null; received_at: string }>;
+  rounds: Array<{ run_no: number; state: string | null; outcome_summary: string | null; updated_at: string }>;
+  journal: Array<{ id: number; kind: string; detail: Record<string, unknown>; actor: string | null; created_at: string }>;
+  gateway_calls: Array<{ id: string; tool_name: string; status: string; decision: string; idempotency_key: string | null; params_redacted: Record<string, unknown>; approval_status?: string | null; approval_expires_at?: string | null; created_at: string }>;
+};
 
 interface Summary {
   agents: { total: number; online: number };
@@ -116,6 +135,9 @@ export default function GatewayPage() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [calls, setCalls] = useState<GatewayCall[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [pilotTickets, setPilotTickets] = useState<PilotTicket[]>([]);
+  const [pilotTrace, setPilotTrace] = useState<PilotTrace | null>(null);
+  const [pilotAnswerText, setPilotAnswerText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [newKey, setNewKey] = useState<{ name: string; key: string } | null>(null);
@@ -163,6 +185,11 @@ export default function GatewayPage() {
       if (tab === 'audit') {
         const res = await request('/v1/gateway/calls?limit=100');
         setCalls(res.data || []);
+      }
+      if (tab === 'pilot') {
+        const res = await request('/v1/pilot/tickets?limit=100');
+        setPilotTickets(res.data || []);
+        setPilotTrace(null);
       }
       if (tab === 'approvals') {
         const [approvalsRes, clientsRes, serversRes] = await Promise.all([
@@ -265,6 +292,43 @@ export default function GatewayPage() {
     }
   };
 
+  const openPilotTrace = async (ticketId: string) => {
+    setError('');
+    try {
+      const res = await request(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}`);
+      setPilotTrace(res.data || null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const answerPilotTicket = async (ticketId: string) => {
+    if (!pilotAnswerText.trim()) return;
+    setError('');
+    try {
+      await request(`/v1/pilot/tickets/${encodeURIComponent(ticketId)}/answer`, {
+        method: 'POST',
+        body: JSON.stringify({ text: pilotAnswerText.trim(), by: 'gateway-console' }),
+      });
+      setPilotAnswerText('');
+      await load();
+      await openPilotTrace(ticketId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const syncPilot = async () => {
+    setError('');
+    try {
+      await request('/v1/pilot/sync', { method: 'POST', body: '{}' });
+      await load();
+      if (pilotTrace) await openPilotTrace(pilotTrace.ticket.ticket_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const exportAudit = async () => {
     setError('');
     try {
@@ -292,7 +356,9 @@ export default function GatewayPage() {
     { key: 'policies', label: L('策略', 'Policies'), icon: '🛡️' },
     { key: 'audit', label: L('审计', 'Audit'), icon: '📜' },
     { key: 'approvals', label: L('审批', 'Approvals'), icon: '✅' },
+    { key: 'pilot', label: L('工单试点', 'Ticket Pilot'), icon: '🎫' },
   ];
+  const pilotAttention = pilotTickets.filter(t => t.status === 'waiting_human' || t.status === 'failed').length;
 
   const card = 'bg-slate-900 border border-slate-800 rounded-xl';
   const input = 'w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-brand-500 placeholder-slate-500';
@@ -320,6 +386,11 @@ export default function GatewayPage() {
             {item.key === 'approvals' && summary.gateway.pending_approvals > 0 && (
               <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px]">
                 {summary.gateway.pending_approvals}
+              </span>
+            )}
+            {item.key === 'pilot' && pilotAttention > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px]">
+                {pilotAttention}
               </span>
             )}
           </button>
@@ -671,6 +742,138 @@ export default function GatewayPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'pilot' && (
+          <div className="space-y-4">
+            <div className={`${card} p-4`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">{L('Agent 后台处理异常工单', 'Agent-handled exception tickets')}</h2>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {L('业务任务、进度与验收都保存在 XClaw；AutoLoop 只负责派发与续办；写入经 Gateway 审批。', 'Business tasks live in XClaw; AutoLoop only dispatches runs; writes go through Gateway approvals.')}
+                  </p>
+                </div>
+                <button onClick={syncPilot} className="rounded bg-slate-800 px-3 py-1 text-[11px] text-slate-300 hover:text-white">
+                  {L('立即对账', 'Sync now')}
+                </button>
+              </div>
+              {pilotTickets.length === 0 ? (
+                <p className="mt-3 text-xs text-slate-500">{L('暂无试点工单', 'No pilot tickets yet')}</p>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="py-1.5 pr-3">{L('工单', 'Ticket')}</th>
+                        <th className="py-1.5 pr-3">{L('标题', 'Title')}</th>
+                        <th className="py-1.5 pr-3">{L('状态', 'Status')}</th>
+                        <th className="py-1.5 pr-3">{L('目标负责人', 'Target owner')}</th>
+                        <th className="py-1.5 pr-3">{L('验收', 'Acceptance')}</th>
+                        <th className="py-1.5 pr-3">{L('更新时间', 'Updated')}</th>
+                        <th className="py-1.5">{L('操作', 'Actions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-slate-300">
+                      {pilotTickets.map(t => (
+                        <tr key={t.ticket_id} className="border-t border-slate-800">
+                          <td className="py-2 pr-3 font-mono">{t.ticket_id}</td>
+                          <td className="py-2 pr-3 max-w-[180px] truncate">{t.title || '—'}</td>
+                          <td className={`py-2 pr-3 ${statusColor(t.status)}`}>
+                            {t.status}
+                            {t.status_reason && <span className="ml-1 text-[10px] text-slate-500">{t.status_reason}</span>}
+                          </td>
+                          <td className="py-2 pr-3">{t.target_owner || '—'}</td>
+                          <td className="py-2 pr-3">{t.acceptance_status || '—'}</td>
+                          <td className="py-2 pr-3 whitespace-nowrap text-slate-400">{fmtTime(t.updated_at)}</td>
+                          <td className="py-2">
+                            <button onClick={() => openPilotTrace(t.ticket_id)} className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:text-white">
+                              {L('追溯', 'Trace')}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {pilotTrace && (
+              <div className={`${card} p-4`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-white">
+                    {L('任务追溯', 'Task trace')} · <span className="font-mono">{pilotTrace.ticket.ticket_id}</span>
+                  </h3>
+                  <button onClick={() => setPilotTrace(null)} className="text-xs text-slate-400 hover:text-white">✕</button>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-slate-400 sm:grid-cols-4">
+                  <div>{L('状态', 'Status')}: <span className={`text-xs ${statusColor(pilotTrace.ticket.status)}`}>{pilotTrace.ticket.status}</span></div>
+                  <div>{L('负责人', 'Owner')}: {pilotTrace.ticket.owner || '—'} → {pilotTrace.ticket.target_owner || '—'}</div>
+                  <div>{L('回读', 'Readback')}: {pilotTrace.ticket.readback_result?.observed_owner
+                    ? `${pilotTrace.ticket.readback_result.observed_owner} / ${pilotTrace.ticket.readback_result.expected_owner}`
+                    : '—'}</div>
+                  <div>{L('轮次', 'Rounds')}: {pilotTrace.rounds.length}</div>
+                </div>
+
+                {pilotTrace.ticket.status === 'waiting_human' && pilotTrace.ticket.status_reason === 'need_info' && (
+                  <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+                    <p className="text-[11px] text-amber-300">
+                      {L('等待人工补充资料（约定写法：负责人改为 xxx）', 'Waiting for human input (format: 负责人改为 xxx)')}
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        value={pilotAnswerText}
+                        onChange={e => setPilotAnswerText(e.target.value)}
+                        placeholder="负责人改为 xxx"
+                        className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white outline-none focus:border-brand-500"
+                      />
+                      <button
+                        onClick={() => answerPilotTicket(pilotTrace.ticket.ticket_id)}
+                        className="rounded bg-brand-500/20 px-3 py-1 text-[11px] text-brand-300 hover:bg-brand-500/30"
+                      >
+                        {L('代答回复并续办', 'Answer & resume')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <p className="text-[11px] font-semibold text-slate-300">{L('时间线（关键决定）', 'Timeline (key decisions)')}</p>
+                    <div className="mt-2 max-h-52 space-y-1 overflow-y-auto text-[11px]">
+                      {pilotTrace.journal.slice().reverse().map(j => (
+                        <div key={j.id} className="flex gap-2">
+                          <span className="w-28 shrink-0 text-slate-500">{fmtTime(j.created_at)}</span>
+                          <span className="w-40 shrink-0 text-slate-300">{j.kind}</span>
+                          <span className="truncate text-slate-500">{Object.keys(j.detail || {}).length ? JSON.stringify(j.detail) : ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <p className="text-[11px] font-semibold text-slate-300">{L('执行轮次与写入', 'Runs & writes')}</p>
+                    <div className="mt-2 max-h-52 space-y-1 overflow-y-auto text-[11px]">
+                      {pilotTrace.rounds.map(r => (
+                        <div key={`r${r.run_no}`} className="flex gap-2">
+                          <span className="w-14 shrink-0 text-slate-500">#{r.run_no}</span>
+                          <span className={`w-16 shrink-0 ${statusColor(r.state || '')}`}>{r.state}</span>
+                          <span className="truncate text-slate-500">{r.outcome_summary || ''}</span>
+                        </div>
+                      ))}
+                      {pilotTrace.gateway_calls.map(c => (
+                        <div key={c.id} className="flex gap-2">
+                          <span className="w-14 shrink-0 text-slate-600">{fmtTime(c.created_at)}</span>
+                          <span className={`w-32 shrink-0 ${statusColor(c.status)}`}>{c.tool_name}:{c.status}</span>
+                          <span className="truncate text-slate-500">{c.idempotency_key || ''}{c.approval_expires_at ? ` · 审批有效期 ${fmtTime(c.approval_expires_at)}` : ''}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
