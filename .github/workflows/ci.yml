@@ -66,6 +66,11 @@ jobs:
           done
           echo "server failed to become healthy"; exit 1
       - name: Integration tests
+        # 阶段四起 api/full_flow 套件默认 skip（防止误打开发者或生产服务），
+        # 必须显式注入本 job 刚启动的实例地址才会真正执行；
+        # 缺少该变量时这一步只跑自包含的 authorizationMatrix，其余两套静默跳过。
+        env:
+          XCLAW_INTEGRATION_BASE_URL: http://localhost:8081
         run: cd backend && npm run test:integration -- --runInBand --no-watchman
       - name: Gateway PostgreSQL regression
         env:
