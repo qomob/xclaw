@@ -1,0 +1,1606 @@
+openapi: 3.1.0
+info:
+  title: XClaw 委托与验收接口提案
+  version: 0.1.0
+  description: 设计草案，未部署。服务端从会话推断组织与主体。source 使用已登记的客户工作负载身份。参见 development.md。
+servers:
+- url: https://example.invalid
+security:
+- session: []
+paths:
+  /v1/delegations:
+    post:
+      operationId: createDelegation
+      summary: 创建或返回已登记的来源轮次
+      parameters:
+      - $ref: '#/components/parameters/Idempotency-Key'
+      responses:
+        '200':
+          description: 创建或返回已登记的来源轮次
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delegation'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDelegation'
+    get:
+      operationId: listDelegations
+      summary: 按可见范围列出委托
+      parameters:
+      - name: phase
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Phase'
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 30
+      responses:
+        '200':
+          description: 按可见范围列出委托
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - provider
+      - customer
+      - reviewer
+      - accountant
+  /v1/delegations/{id}:
+    get:
+      operationId: getDelegation
+      summary: 获取当前身份可见的委托详情
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: 获取当前身份可见的委托详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delegation'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - provider
+      - customer
+      - reviewer
+      - accountant
+    post:
+      operationId: commandDelegation
+      summary: 处理一项具名决定，异步执行后续动作
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/Idempotency-Key'
+      - $ref: '#/components/parameters/If-Match'
+      responses:
+        '200':
+          description: 处理一项具名决定，异步执行后续动作
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delegation'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '412':
+          $ref: '#/components/responses/E412'
+        '422':
+          $ref: '#/components/responses/E422'
+        '428':
+          $ref: '#/components/responses/E428'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - provider
+      - customer
+      - reviewer
+      - accountant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+  /v1/delegations/{id}/observations:
+    post:
+      operationId: acceptObservation
+      summary: 持久接收客户源事件，不承诺已验收
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/Idempotency-Key'
+      responses:
+        '202':
+          description: 持久接收客户源事件，不承诺已验收
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedEvent'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Observation'
+  /v1/delegations/{id}/receipt:
+    get:
+      operationId: getReceipt
+      summary: 取回回执与当前争议状态
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - name: revision
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: 取回回执与当前争议状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - provider
+      - customer
+      - reviewer
+      - accountant
+  /v1/statements:
+    post:
+      operationId: createStatement
+      summary: 生成账期草稿
+      parameters:
+      - $ref: '#/components/parameters/Idempotency-Key'
+      responses:
+        '200':
+          description: 生成账期草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Statement'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - accountant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStatement'
+  /v1/statements/{id}:
+    get:
+      operationId: getStatement
+      summary: 查询或导出清单
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: 查询或导出清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Statement'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - accountant
+    post:
+      operationId: confirmStatement
+      summary: 确认当前版本的服务量
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/Idempotency-Key'
+      - $ref: '#/components/parameters/If-Match'
+      responses:
+        '200':
+          description: 确认当前版本的服务量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Statement'
+          headers:
+            ETag:
+              required: true
+              description: 当前视图的强标签
+              schema:
+                type: string
+                pattern: ^"[^"]+"$
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '412':
+          $ref: '#/components/responses/E412'
+        '422':
+          $ref: '#/components/responses/E422'
+        '428':
+          $ref: '#/components/responses/E428'
+        '503':
+          $ref: '#/components/responses/E503'
+        '400':
+          $ref: '#/components/responses/E400'
+        '500':
+          $ref: '#/components/responses/E500'
+      x-actors:
+      - accountant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmStatement'
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: 受信身份适配器签发的短期会话，角色与作用域由服务端决定
+  parameters:
+    Idempotency-Key:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    If-Match:
+      name: If-Match
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: ^"[^"]+"$
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Phase:
+      type: string
+      enum:
+      - collecting
+      - awaiting_approval
+      - queued
+      - dispatching
+      - verifying
+      - review
+      - observing
+      - closed
+    Execution:
+      type: string
+      enum:
+      - none
+      - in_flight
+      - unknown
+      - applied
+      - not_applied
+      - external
+    Outcome:
+      type: string
+      enum:
+      - pending
+      - qualified
+      - unqualified
+      - excluded
+    Dispute:
+      type: string
+      enum:
+      - none
+      - open
+      - resolved
+    Final:
+      type: string
+      enum:
+      - qualified
+      - unqualified
+      - excluded
+    CreateDelegation:
+      type: object
+      additionalProperties: false
+      required:
+      - agreement_id
+      - revision
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_version
+      properties:
+        agreement_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        revision:
+          type: integer
+          minimum: 1
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          const: 1
+        source_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+    Delegation:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - agreement_id
+      - revision
+      - object_ref
+      - source_id
+      - episode
+      - source_version
+      - version
+      - mode
+      - phase
+      - execution
+      - outcome
+      - dispute
+      - t0
+      - deadline
+      - allowed_commands
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreement_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        revision:
+          type: integer
+          minimum: 1
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        source_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          minimum: 1
+        mode:
+          type: string
+          enum:
+          - shadow
+          - controlled
+        phase:
+          $ref: '#/components/schemas/Phase'
+        execution:
+          $ref: '#/components/schemas/Execution'
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        dispute:
+          $ref: '#/components/schemas/Dispute'
+        t0:
+          type: string
+          format: date-time
+        deadline:
+          type: string
+          format: date-time
+        allowed_commands:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 0
+        intent_version:
+          type: integer
+          minimum: 1
+        intent_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        expires_at:
+          type: string
+          format: date-time
+        target:
+          type: string
+          minLength: 1
+          maxLength: 128
+        proposed_reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+        revoked_at:
+          type: string
+          format: date-time
+        reason_code:
+          type: string
+          minLength: 1
+          maxLength: 128
+        evidence_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 0
+        dispute_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          format: uuid
+        timeline:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - at
+            - kind
+            - actor_alias
+            properties:
+              at:
+                type: string
+                format: date-time
+              kind:
+                type: string
+                minLength: 1
+                maxLength: 128
+              actor_alias:
+                type: string
+                minLength: 1
+                maxLength: 128
+              ref:
+                type: string
+                minLength: 1
+                maxLength: 128
+          minItems: 0
+    Page:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Delegation'
+          minItems: 0
+        next_cursor:
+          type: string
+          minLength: 1
+          maxLength: 128
+    CommandPropose:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - target
+      - reason
+      properties:
+        type:
+          type: string
+          const: propose
+        target:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    CommandApprove:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - intent_digest
+      properties:
+        type:
+          type: string
+          const: approve
+        intent_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    CommandReject:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - intent_digest
+      - reason
+      properties:
+        type:
+          type: string
+          const: reject
+        intent_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    CommandRevoke:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - reason
+      properties:
+        type:
+          type: string
+          const: revoke
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    CommandResolveExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - finding
+      - evidence_refs
+      - reason
+      properties:
+        type:
+          type: string
+          const: resolve_execution
+        finding:
+          type: string
+          enum:
+          - applied
+          - not_applied
+          - external
+          - investigate
+        evidence_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 1
+          uniqueItems: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    CommandChallenge:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - receipt_digest
+      - reason
+      properties:
+        type:
+          type: string
+          const: challenge
+        receipt_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    CommandResolveDispute:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - dispute_id
+      - receipt_digest
+      - proposed_outcome
+      - evidence_refs
+      - reason
+      properties:
+        type:
+          type: string
+          const: resolve_dispute
+        dispute_id:
+          type: string
+          format: uuid
+        receipt_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        proposed_outcome:
+          $ref: '#/components/schemas/Final'
+        evidence_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 1
+          uniqueItems: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 320
+    Command:
+      oneOf:
+      - $ref: '#/components/schemas/CommandPropose'
+      - $ref: '#/components/schemas/CommandApprove'
+      - $ref: '#/components/schemas/CommandReject'
+      - $ref: '#/components/schemas/CommandRevoke'
+      - $ref: '#/components/schemas/CommandResolveExecution'
+      - $ref: '#/components/schemas/CommandChallenge'
+      - $ref: '#/components/schemas/CommandResolveDispute'
+      description: 服务商可 propose。客户审批人可 approve、reject、revoke。客户核查员可 resolve_execution。任一方核账人可 challenge、resolve_dispute。最终结论需双方独立签认。
+    ObservationContextChanged:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - source_version
+      - context_ref
+      properties:
+        kind:
+          type: string
+          const: context_changed
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        source_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+        context_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationChangeApplied:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - request_id
+      - change_ref
+      - target
+      - actor_ref
+      - previous_version
+      - source_version
+      properties:
+        kind:
+          type: string
+          const: change_applied
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        request_id:
+          type: string
+          format: uuid
+        change_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        target:
+          type: string
+          minLength: 1
+          maxLength: 128
+        actor_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        previous_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+        source_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationChangeAbsent:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - request_id
+      - finality_ref
+      properties:
+        kind:
+          type: string
+          const: change_absent
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        request_id:
+          type: string
+          format: uuid
+        finality_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationExternalChange:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - change_ref
+      - target
+      - actor_ref
+      properties:
+        kind:
+          type: string
+          const: external_change
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        change_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        target:
+          type: string
+          minLength: 1
+          maxLength: 128
+        actor_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationAcknowledged:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - change_ref
+      - actor_ref
+      - roster_ref
+      properties:
+        kind:
+          type: string
+          const: acknowledged
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        change_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        actor_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        roster_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationMisrouteReturned:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - change_ref
+      - reason_code
+      properties:
+        kind:
+          type: string
+          const: misroute_returned
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        change_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        reason_code:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ObservationCoverage:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - source_id
+      - event_id
+      - object_ref
+      - episode
+      - occurred_at
+      - sequence
+      - source_ref
+      - complete_through
+      - cursor_ref
+      properties:
+        kind:
+          type: string
+          const: coverage
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        occurred_at:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 2
+        source_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        complete_through:
+          type: string
+          format: date-time
+        cursor_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+    Observation:
+      oneOf:
+      - $ref: '#/components/schemas/ObservationContextChanged'
+      - $ref: '#/components/schemas/ObservationChangeApplied'
+      - $ref: '#/components/schemas/ObservationChangeAbsent'
+      - $ref: '#/components/schemas/ObservationExternalChange'
+      - $ref: '#/components/schemas/ObservationAcknowledged'
+      - $ref: '#/components/schemas/ObservationMisrouteReturned'
+      - $ref: '#/components/schemas/ObservationCoverage'
+    AcceptedEvent:
+      type: object
+      additionalProperties: false
+      required:
+      - event_id
+      - duplicate
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        duplicate:
+          type: boolean
+    ReceiptBody:
+      type: object
+      additionalProperties: false
+      required:
+      - delegation_id
+      - revision
+      - agreement_id
+      - agreement_revision
+      - object_ref
+      - episode
+      - customer_org
+      - provider_org
+      - issued_at
+      - t0
+      - outcome
+      - reason_code
+      - evidence_refs
+      - rule_digest
+      - timeline
+      properties:
+        delegation_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 1
+        agreement_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        agreement_revision:
+          type: integer
+          minimum: 1
+        object_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        episode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        customer_org:
+          type: string
+          minLength: 1
+          maxLength: 128
+        provider_org:
+          type: string
+          minLength: 1
+          maxLength: 128
+        issued_at:
+          type: string
+          format: date-time
+        t0:
+          type: string
+          format: date-time
+        ack_at:
+          type: string
+          format: date-time
+        change_ref:
+          type: string
+          minLength: 1
+          maxLength: 128
+        outcome:
+          $ref: '#/components/schemas/Final'
+        reason_code:
+          type: string
+          minLength: 1
+          maxLength: 128
+        evidence_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 0
+        rule_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        previous_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        would_qualify:
+          type: boolean
+        timeline:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - at
+            - kind
+            - source_ref
+            properties:
+              at:
+                type: string
+                format: date-time
+              kind:
+                type: string
+                minLength: 1
+                maxLength: 128
+              source_ref:
+                type: string
+                minLength: 1
+                maxLength: 128
+          minItems: 0
+    Receipt:
+      type: object
+      additionalProperties: false
+      required:
+      - body
+      - digest
+      - dispute
+      - current
+      properties:
+        body:
+          $ref: '#/components/schemas/ReceiptBody'
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        dispute:
+          $ref: '#/components/schemas/Dispute'
+        current:
+          type: boolean
+    CreateStatement:
+      type: object
+      additionalProperties: false
+      required:
+      - agreement_id
+      - revision
+      - period
+      properties:
+        agreement_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        revision:
+          type: integer
+          minimum: 1
+        period:
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+    ConfirmStatement:
+      type: object
+      additionalProperties: false
+      required:
+      - statement_digest
+      properties:
+        statement_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    Line:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - delegation_id
+      - receipt_digest
+      - receipt_revision
+      - units
+      - attribution_period
+      properties:
+        id:
+          type: string
+          format: uuid
+        delegation_id:
+          type: string
+          format: uuid
+        receipt_digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        receipt_revision:
+          type: integer
+          minimum: 1
+        units:
+          type: integer
+          enum:
+          - -1
+          - 1
+        original_line_id:
+          type: string
+          format: uuid
+        attribution_period:
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+    StatementBody:
+      type: object
+      additionalProperties: false
+      required:
+      - agreement_id
+      - revision
+      - period
+      - edition
+      - lines
+      - pending_refs
+      - net_units
+      properties:
+        agreement_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        revision:
+          type: integer
+          minimum: 1
+        period:
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+        edition:
+          type: integer
+          minimum: 1
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+          minItems: 0
+        pending_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 0
+        net_units:
+          type: integer
+    Statement:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - version
+      - body
+      - digest
+      - state
+      - confirmations
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        body:
+          $ref: '#/components/schemas/StatementBody'
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        state:
+          type: string
+          enum:
+          - draft
+          - confirmed
+          - superseded
+        confirmations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - org_id
+            - actor_ref
+            - confirmed_at
+            - digest
+            properties:
+              org_id:
+                type: string
+                minLength: 1
+                maxLength: 128
+              actor_ref:
+                type: string
+                minLength: 1
+                maxLength: 128
+              confirmed_at:
+                type: string
+                format: date-time
+              digest:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+          minItems: 0
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - trace_id
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+        message:
+          type: string
+          minLength: 1
+          maxLength: 320
+        trace_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+  responses:
+    E401:
+      description: 需要有效身份
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E403:
+      description: 当前角色不可操作
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E404:
+      description: 对象不存在或不可见
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E409:
+      description: 状态、摘要、轮次或幂等冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E412:
+      description: 资源版本已变化
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E422:
+      description: 字段或语义不符合约定
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E428:
+      description: 缺少并发前置条件
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E503:
+      description: 当前能力停用或依赖未就绪
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E400:
+      description: 请求格式错误或缺少必填头
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E500:
+      description: 内部错误，按原键查询
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

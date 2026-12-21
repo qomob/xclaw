@@ -1,0 +1,647 @@
+{
+  "spec_version": "xclaw-replay-baseline-1",
+  "rule_version": "attributed_change_and_ack_v1",
+  "generated_by": "scripts/delegation/baseline.mjs",
+  "sample_file": "docs/xclaw-v5/samples/historical-100.jsonl",
+  "sample_count": 100,
+  "sample_sha256": "108623ac9afee098d394067b0cc45feef7403e49a2c41c33084fe0c2be46b123",
+  "acceptance_file": "docs/xclaw-v5/acceptance.yaml",
+  "acceptance_count": 10,
+  "acceptance_sha256": "6b8166b57f50f1c113c40e241713bbda7af4525489acd87049ea3cd4311ece17",
+  "receipt_stream_sha256": "2c025533f941a710f725b34a75593ad0de2bf39fb0056143fabed0297a52b661",
+  "outcomes": {
+    "excluded": 7,
+    "pending": 4,
+    "qualified": 49,
+    "review": 10,
+    "unqualified": 30
+  },
+  "reasons": {
+    "ack_timeout": 10,
+    "attributed_and_acknowledged": 49,
+    "conflicting_change": 4,
+    "external_completion": 7,
+    "misroute_returned": 12,
+    "not_applied": 8,
+    "observation_coverage_missing": 6,
+    "observing": 4
+  },
+  "acceptance_outcomes": {
+    "excluded": 1,
+    "qualified": 3,
+    "review": 2,
+    "unqualified": 4
+  },
+  "acceptance_reasons": {
+    "ack_timeout": 1,
+    "attributed_and_acknowledged": 3,
+    "conflicting_change": 1,
+    "external_completion": 1,
+    "misroute_returned": 2,
+    "not_applied": 1,
+    "observation_coverage_missing": 1
+  },
+  "cases": [
+    {
+      "id": "hist-001-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "40ba181b5fdc8eb299bcfb350c99f125d05405c464f98c99258015f5d519d195"
+    },
+    {
+      "id": "hist-002-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "130bacbca847529d48eaa730d32bd0e7ca65a44139def5a533b271d21915656a"
+    },
+    {
+      "id": "hist-003-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "9da03372b3f33573297c82c10b3b11970dd964378f69fb0f8a309ca29adcc5b9"
+    },
+    {
+      "id": "hist-004-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "d263e305c572bf7f41254b7c5e3183aa4a845f35a45d7af77dd663b1a106382d"
+    },
+    {
+      "id": "hist-005-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "583d7fca358209ccba815f9677c8ab4e8e82a8c8d1e1c8567894d9647ee5faba"
+    },
+    {
+      "id": "hist-006-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "42d9f593a9c31cd439b897a2ba3ab76c7dbe7c0f342c1057e4c613b5d0041098"
+    },
+    {
+      "id": "hist-007-shadow_qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "39734637008c65872d2d26e35556cdf02f5647c9c6ce488e06ca9cdaa9856431"
+    },
+    {
+      "id": "hist-008-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "bd83dd189ae7fec82b449e14d06cddd1bb4e88ec16e35fa2ff01c4f01db7f094"
+    },
+    {
+      "id": "hist-009-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "d0d042eba9123ac0f222313d5763cbc3dcd09c2c730e7b2a39504f4e37448bc9"
+    },
+    {
+      "id": "hist-010-observing_pending",
+      "outcome": "pending",
+      "reason": "observing",
+      "receipt_digest": "7f5eaa928e40fd8656e298d2e26ccc1a69efc8b59149a8416632939ec6635df9"
+    },
+    {
+      "id": "hist-011-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "65d9a734fa00ddbee7b653f699076ae8225278af3e022deda4470af64859376f"
+    },
+    {
+      "id": "hist-012-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "a14f3b07b3da6d9f2b558c0d2b71d32ee4594644e319eb15f9f453bbf51b226e"
+    },
+    {
+      "id": "hist-013-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "b6687c0187118898081eb86d6077f5eb8c9030f9bd29c07cbed0d363104e9894"
+    },
+    {
+      "id": "hist-014-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "e35d6123139ee4558198db2507ecd533c6ffba57bcc7583ec4c438db7c42449d"
+    },
+    {
+      "id": "hist-015-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "9e84a3e8ae0bc4fa9f84bf322c23556d4beb8893eeb2f31eca5500f57a5f02b3"
+    },
+    {
+      "id": "hist-016-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "271c33e2a0c7fa16719dd0998a4384224f8bd8b929a36308b62fde445cd5b9ef"
+    },
+    {
+      "id": "hist-017-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "102d9fbc545947bc57b54f93448ce3ed214dcb928c46446c024c60d490bfad04"
+    },
+    {
+      "id": "hist-018-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "8d3e1fe7513c77199444b7ab7ba34f7668bf46d3373ec4be1fe7b828975d7b69"
+    },
+    {
+      "id": "hist-019-shadow_qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "69a6f41d21389e804a90e6ae1d4a6fbc1a4e70b7bfa81151bb1485d2a70a0cd6"
+    },
+    {
+      "id": "hist-020-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "29191346d75ff5eb8565dcd8c146deb106cc7914a81dbcdce3ba7abd39bbfdbd"
+    },
+    {
+      "id": "hist-021-conflicting_change",
+      "outcome": "review",
+      "reason": "conflicting_change",
+      "receipt_digest": "c3b6c9aeafac6cca8c96229b9a9195dbd3a7f6bac3c8d7d5c884a27c1216b40e"
+    },
+    {
+      "id": "hist-022-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "6a8f4a5e0157ec90a77b9395b115090ac9833a828040f935c792679ccbadacad"
+    },
+    {
+      "id": "hist-023-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "1587009d2dea162c10e65792a2bca6e59860eddf83e5963906a5a44867c15d55"
+    },
+    {
+      "id": "hist-024-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "9bae1d8aaebbf3919e24e1ec61c416cbeb9200712e548cc35dce54f2daa286b6"
+    },
+    {
+      "id": "hist-025-observing_pending",
+      "outcome": "pending",
+      "reason": "observing",
+      "receipt_digest": "d567b22da901aa0288689956ede4ab0c7b0b9dab997e4b7cd800696294a7f9d3"
+    },
+    {
+      "id": "hist-026-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "15e65d0bfa46e3268ecfbb3b5cdc7c1e31bd97554682b78a6f34d2bb2ebbe85e"
+    },
+    {
+      "id": "hist-027-conflicting_change",
+      "outcome": "review",
+      "reason": "conflicting_change",
+      "receipt_digest": "3f335f299291976ef1d6aacd4a9f27d3a86dfbfa4c58b7c5fb1ef58d479117de"
+    },
+    {
+      "id": "hist-028-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "51107c037f9ace8f9e06647d0895a36b4eba2813279dc434ce3f60d56747f311"
+    },
+    {
+      "id": "hist-029-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "7bd652c3bcb3b9ddd1b56b892f946e7cd2a9d6de949b75d77a68b0a5e52e4d42"
+    },
+    {
+      "id": "hist-030-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "0c241664b9788fb491fb7e7214c906db2d2712330ed480b065657df79e4a0f65"
+    },
+    {
+      "id": "hist-031-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "d936f912bb37bfc8263164264f40ec8e7a07f8382c3473d6a1fdec20c858ec2e"
+    },
+    {
+      "id": "hist-032-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "981c47a3fe3aa91cc13ffec84bd23b891e3df913ed8d8eaa1ff0ddc9aebdd049"
+    },
+    {
+      "id": "hist-033-observing_pending",
+      "outcome": "pending",
+      "reason": "observing",
+      "receipt_digest": "34a9d743ce758849c293861e20b1efe8ef6d8d755ff8089e3125c57b8bc3f741"
+    },
+    {
+      "id": "hist-034-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "84736e0a9bcc4f24257f5fd58652cefe5621faa20938629ad2825d5839dad653"
+    },
+    {
+      "id": "hist-035-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "7b9cdcbb52f8e99c8394df977f6c807abad43e41bb54297b93e41b4ace1e6a12"
+    },
+    {
+      "id": "hist-036-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "ff96d7efd6210485edbdf283701266d19c771061e8dfa6578c7637220273cddb"
+    },
+    {
+      "id": "hist-037-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "a874148059aaddb0d545f2eb096a0682f0e2cf4114547c2960ff751a2923f87d"
+    },
+    {
+      "id": "hist-038-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "d9a1bc7a088acb5aeb296aaade9fd0e0ec4db60e7bd940001a01672a9db006ad"
+    },
+    {
+      "id": "hist-039-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "003527a73206ba547a961eed3cec6daf2d1db21691900a91675eb962e8603f4c"
+    },
+    {
+      "id": "hist-040-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "3000be91ff0e9ff31b0476bea756495d57f6fec7fce477b39cc1ff38b3db290e"
+    },
+    {
+      "id": "hist-041-observing_pending",
+      "outcome": "pending",
+      "reason": "observing",
+      "receipt_digest": "7274e3122ec2a58d8020381c835d7aafe94a647cb9698fba53f70b2e3f955dcd"
+    },
+    {
+      "id": "hist-042-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "b2e829a39134bf161ec4fa59454bacd5f2aed25079e643cc472d6dfe9ea22976"
+    },
+    {
+      "id": "hist-043-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "d0010f9569399accd978166a5160bb17b1da299d14dcaabfe088e87794c3bfc9"
+    },
+    {
+      "id": "hist-044-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "c0035caf572c48e4ce458fc9d855d83e485b53d3af35b20d7d0a3caade1db279"
+    },
+    {
+      "id": "hist-045-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "f6e0ec065490b5b9fab44abe1e0af334e433c52a8a219a6d3bdabc0f1ee9d851"
+    },
+    {
+      "id": "hist-046-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "a7d39a934aac82b3d8ccbf53f3c5e8f3204900cc03748e48f99ffecf8e2859a2"
+    },
+    {
+      "id": "hist-047-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "8eb2f9943e2954c368e431879132bffc435fca22f1a350be99681bae8efa7779"
+    },
+    {
+      "id": "hist-048-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "1a294b12529cf78dc2479741858ccaaa5eb825f16fa2fb3fc1f199abd56ad05f"
+    },
+    {
+      "id": "hist-049-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "383e13b915b65466994c7af22e32dfac691ab49c79047b3ac8b354680b11cbd9"
+    },
+    {
+      "id": "hist-050-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "bece70eee1da9c1182f4324b33ebdfac9eb259405857b50155234a182715f0c0"
+    },
+    {
+      "id": "hist-051-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "39fd4434d229aba9fbda9cce550dafcae3a7583c7af7c7e21b92d57465a761c9"
+    },
+    {
+      "id": "hist-052-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "e6bb1c5bba443a37df68e441def7e51afbce925d915df8e71c586052627e9a63"
+    },
+    {
+      "id": "hist-053-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "01627b38a27f55757510aaec32d037c352b96b69dc78bcd2dfdfd4208df0cb7e"
+    },
+    {
+      "id": "hist-054-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "0329f01a12265e6e93f622e7c40a3ef36d9c6774e974f985f3f4ab9a57e4d0e3"
+    },
+    {
+      "id": "hist-055-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "bea36c3c3817713126a79a57100b1f51e53d3816a0d6d55bfd7b2937909f9bb9"
+    },
+    {
+      "id": "hist-056-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "2fc2c2fdc68a77fe068d8684a0883af0bb8e5845e06969d9bc1a4f2a8ea55f2b"
+    },
+    {
+      "id": "hist-057-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "a48bf2f03bc092f42bd2f06efb341347dd2abf19efd8f8b543a57e5769266d4b"
+    },
+    {
+      "id": "hist-058-conflicting_change",
+      "outcome": "review",
+      "reason": "conflicting_change",
+      "receipt_digest": "f4fa983ddf1eac097c008ab81bb854acf63da88e658fc925fe0f30fba5ffc36c"
+    },
+    {
+      "id": "hist-059-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "af679604b457dcf2c5eae13e71d4e72ba9890004dc2841e1900220cf3f3ba852"
+    },
+    {
+      "id": "hist-060-conflicting_change",
+      "outcome": "review",
+      "reason": "conflicting_change",
+      "receipt_digest": "cb95305b72e0fcf3c1d2022c2498c5924432d57fe20a0ca0c80fdaac26018436"
+    },
+    {
+      "id": "hist-061-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "e2a481f42648ad2c3074841417181d90297b2c85f34f515d09ebbb1f63a7673d"
+    },
+    {
+      "id": "hist-062-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "66b6dc39d1d9cdb2a6f5e143ba34adf9b04aa2b7b57b17e2c91daf7ce0b9170e"
+    },
+    {
+      "id": "hist-063-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "f30b57e2e51861c446fda42907588e67cfed39570fef4349c6917ab2cae4a0eb"
+    },
+    {
+      "id": "hist-064-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "bcc66a72c2f767ab3e24e884800ac94733f6c28e3d83176e5e55b971d1cee0b4"
+    },
+    {
+      "id": "hist-065-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "04b4a006a8ff5a7334fcc8f7bb960e53dee289468d2da47f1fdb64038e71ff35"
+    },
+    {
+      "id": "hist-066-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "e7c6f81314cdd3ca91be805add1ebfac1457acde69e3ac06046a2897f9bea90e"
+    },
+    {
+      "id": "hist-067-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "b6deed0d526f6741dabff1a6abeddc2f288726d2a3b252956830a4439e739852"
+    },
+    {
+      "id": "hist-068-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "a9d0a0c844888e587678dccd64bb3a102a85642f39be3c42f4a3a4704b2de50e"
+    },
+    {
+      "id": "hist-069-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "08a401728a77092ba45a5b46c7c3413bee30e2a51a91f5542ed9f3f01accba53"
+    },
+    {
+      "id": "hist-070-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "b18da9e0e2ae445b91305355b394933ebd69f1b1f94b170cff85789ac1ae6746"
+    },
+    {
+      "id": "hist-071-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "573cad6a0ae0b16ca6381c1c61e4b0a21662770af4d0b0d6cc124a75a6601b36"
+    },
+    {
+      "id": "hist-072-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "6a4ca0a6fef6c96b435d4619952600c7c1b2a54f8b015197787f958721dd901f"
+    },
+    {
+      "id": "hist-073-external_completion",
+      "outcome": "excluded",
+      "reason": "external_completion",
+      "receipt_digest": "60a0a43a7dcd17b630b4a62982fa33f0ae4d73deb048c442a8d528bb53e5861b"
+    },
+    {
+      "id": "hist-074-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "12ef81089b9c441292cf6bea4fe43873824c3226b22365c0f20d2651b1d4302e"
+    },
+    {
+      "id": "hist-075-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "21dd96ce8a25c88f6fe2aeb409f59d7dc206db6fe4cc955a57cac0ed6fd10713"
+    },
+    {
+      "id": "hist-076-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "a4b50097291c8f78000c206afb0f8227fa1d5237182e5c50a55a446d62f35060"
+    },
+    {
+      "id": "hist-077-shadow_qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "ea3fb9ba2beced65fb06b3a29ac89ab3e53fa170294120fee37dfbcb0b40d9fd"
+    },
+    {
+      "id": "hist-078-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "108ed9ada4ac1291c4e306b5cb38cca78627ddc113009b1fba4bc0121b15b8f6"
+    },
+    {
+      "id": "hist-079-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "df23a82e6e7f0a6fb48a2715c533732cdb1b6078d205ba1a20ac64425ad1e0eb"
+    },
+    {
+      "id": "hist-080-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "1d41264e91708b4d21348b0f03f514aae7af69e6d818be11a38e0ec0ac274e48"
+    },
+    {
+      "id": "hist-081-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "4a9527843de78e83e2fb69a3ff829632817051842488a9d8a1351ef405187a45"
+    },
+    {
+      "id": "hist-082-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "7a79cf3ea1bd0a557c9ab567d07d8166a1dea46f8a69ae52a033609b05c2cfd8"
+    },
+    {
+      "id": "hist-083-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "e297ed7d9fff9e36ec053b2cc4932d37ff1d22fd2b3c01fef204472d807bbe41"
+    },
+    {
+      "id": "hist-084-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "5782115e9e629c5c5a3831eb672cfb56114e5632f795f224a06890a23c2f1996"
+    },
+    {
+      "id": "hist-085-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "071515d4f6a78e9a27d9712ec94af737e0b99fb52f5a780893ab6a7a0bd37359"
+    },
+    {
+      "id": "hist-086-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "3ca0febcbe8ce59243727dc64bf0b2c4ccb0c20c3e8248f23fc463e9150cbef1"
+    },
+    {
+      "id": "hist-087-shadow_qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "172176f8015c092a0d656737dc63fd99f6b52a501d8afd037fc2bec3cc0401b3"
+    },
+    {
+      "id": "hist-088-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "40dc7e3947c0498575ee5c0e00030f1697ddb28c4fc5fbed03b54800926fef84"
+    },
+    {
+      "id": "hist-089-observation_coverage_missing",
+      "outcome": "review",
+      "reason": "observation_coverage_missing",
+      "receipt_digest": "03cd5d75148411b413f01eff0ced7577193890b30c004ab86c91e8de749f08c0"
+    },
+    {
+      "id": "hist-090-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "ef5d8d3dd2ab454874effc71d99180051940778768acb29c1ec0d23f1fb39dc6"
+    },
+    {
+      "id": "hist-091-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "a3988694861d6b8c67ff95a2ac481ba3ba1822392f78f01559458cf7c7e60473"
+    },
+    {
+      "id": "hist-092-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "95807e63bb6ba6ac4e03af21a0e7bcc34e8871a4188641841542a0424ef6c078"
+    },
+    {
+      "id": "hist-093-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "158dd1004bfaf62ffff34b8787f7a233fab7361bf0787fbc2f458fa91d1f3ee4"
+    },
+    {
+      "id": "hist-094-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "09af317b5b577f09e107399c863858fc7eae239e206be2830e9c3359e39e66a6"
+    },
+    {
+      "id": "hist-095-misroute_returned",
+      "outcome": "unqualified",
+      "reason": "misroute_returned",
+      "receipt_digest": "73da06d16926fadc76e461bcd74625472b50df6775c0ab9bb39e6613f6bde129"
+    },
+    {
+      "id": "hist-096-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "1482a9570f429fefdfc8701ff662db630295989885c1bb2ee1c690353b5fd417"
+    },
+    {
+      "id": "hist-097-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "178c48e9f2e2ad7282dd060a0157fafee7f629babe958a73792d2a79f04190dd"
+    },
+    {
+      "id": "hist-098-qualified",
+      "outcome": "qualified",
+      "reason": "attributed_and_acknowledged",
+      "receipt_digest": "73752dec7c949ec736a1883564e0bd502b0da876c9e6503b9c98f97efe6f30c2"
+    },
+    {
+      "id": "hist-099-not_applied",
+      "outcome": "unqualified",
+      "reason": "not_applied",
+      "receipt_digest": "7867c9adee3c57f9cf0999e34f52401a3b200103564fda164482287b04d71a82"
+    },
+    {
+      "id": "hist-100-ack_timeout",
+      "outcome": "unqualified",
+      "reason": "ack_timeout",
+      "receipt_digest": "9252f6f7f20e7a4de403a91a216accfea59e7fe8b715ad2b96b82caa9e626902"
+    }
+  ],
+  "failures": []
+}

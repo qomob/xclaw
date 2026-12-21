@@ -11,6 +11,9 @@ export const zh = {
   navGateway: 'Agent 网关',
   navSecurity: '安全审计',
   navAdmin: '系统管理',
+  navWorkbench: '委托待办',
+  navStatements: '对账',
+  navAgreements: '工作约定',
 
   // 认证
   login: '登录',
@@ -573,6 +576,9 @@ export const en: Record<TranslationKey, string> = {
   navGateway: 'Gateway',
   navSecurity: 'Security',
   navAdmin: 'Admin',
+  navWorkbench: 'Workbench',
+  navStatements: 'Statements',
+  navAgreements: 'Agreements',
 
   login: 'Login',
   logout: 'Logout',

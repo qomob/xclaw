@@ -1,0 +1,34 @@
+# 一页工作约定（YAML 登记模板）
+# 填写后作为 dl_agreements 的部署配置导入（首版不做编辑器）。
+# 凭据只写环境变量名（token_env），不要把真实密钥写进本文件或数据库。
+agreement_id: agr-REPLACE-ME
+revision: 1
+customer_org: A
+provider_org: S
+workflow: ticket_handoff
+source_id: helpdesk-a
+queue: L2
+mode: shadow            # 先 shadow 旁路，双方确认后改 controlled（需新修订）
+rules:
+  accept_within_seconds: 900
+  return_window_seconds: 86400
+  max_evidence_lag_seconds: 3600
+  requires_customer_approval: true
+  approval_ttl_seconds: 300
+  max_effects: 1
+  evidence_policy: attributed_change_and_ack_v1
+  tool: update_assignee
+  cost_per_call: 0
+  connector:
+    base_url: http://127.0.0.1:8093
+    token_env: DELEGATION_CONNECTOR_TOKEN
+snapshot:
+  requires_customer_approval: true
+  approval_ttl_seconds: 300
+  max_effects: 1
+  evidence_policy: attributed_change_and_ack_v1
+  valid_until: 2027-03-31
+signed_by:
+  customer: TBD
+  provider: TBD
+signed_at: null

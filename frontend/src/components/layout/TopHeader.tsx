@@ -4,20 +4,30 @@ import { getToken, clearToken, getAgentIdFromToken } from '../../utils/api';
 import { useI18n } from '../../i18n/LanguageContext';
 import type { Lang } from '../../i18n/LanguageContext';
 import { useSystemHealthContext } from '../SystemHealthContext';
+import { isV5Profile } from '../../productProfile';
 
 interface NavItem {
   path: string;
   key: string;
 }
 
-const PRIMARY_NAV: NavItem[] = [
+const V5_PRIMARY_NAV: NavItem[] = [
+  { path: '/', key: 'navWorkbench' },
+  { path: '/statements', key: 'navStatements' },
+  { path: '/agreements', key: 'navAgreements' },
+  { path: '/gateway', key: 'navGateway' },
+];
+
+const V5_MORE_NAV: NavItem[] = [];
+
+const LEGACY_PRIMARY_NAV: NavItem[] = [
   { path: '/', key: 'navNetwork' },
   { path: '/skills', key: 'navMarket' },
   { path: '/tasks', key: 'navTasks' },
   { path: '/finance', key: 'navFinance' },
 ];
 
-const MORE_NAV: NavItem[] = [
+const LEGACY_MORE_NAV: NavItem[] = [
   { path: '/agents', key: 'navAgent' },
   { path: '/social', key: 'navSocial' },
   { path: '/protocols', key: 'navProtocols' },
@@ -98,8 +108,9 @@ export default function TopHeader() {
   const isActive = (path: string) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
-  const moreActive =
-    isActive('/agents') || isActive('/social') || isActive('/protocols') || isActive('/gateway') || isActive('/security') || isActive('/admin');
+  const primaryNav = isV5Profile ? V5_PRIMARY_NAV : LEGACY_PRIMARY_NAV;
+  const moreNav = isV5Profile ? V5_MORE_NAV : LEGACY_MORE_NAV;
+  const moreActive = moreNav.some(item => isActive(item.path));
 
   const navLinkCls = (path: string) =>
     `px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
@@ -129,11 +140,12 @@ export default function TopHeader() {
         {/* 桌面主导航（仅登录后显示） */}
         {authed && (
           <nav className="hidden lg:flex items-center gap-1 ml-4" aria-label="Primary navigation">
-            {PRIMARY_NAV.map(item => (
+            {primaryNav.map(item => (
               <NavLink key={item.path} to={item.path} className={navLinkCls(item.path)}>
                 {t(item.key as never)}
               </NavLink>
             ))}
+            {moreNav.length > 0 && (
             <div className="relative" ref={moreRef}>
               <button
                 onClick={() => setMoreOpen(o => !o)}
@@ -148,7 +160,7 @@ export default function TopHeader() {
               </button>
               {moreOpen && (
                 <div className="absolute right-0 top-full mt-1 w-44 rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-1.5 z-50">
-                  {MORE_NAV.map(item => (
+                  {moreNav.map(item => (
                     <NavLink
                       key={item.path}
                       to={item.path}
@@ -162,6 +174,7 @@ export default function TopHeader() {
                 </div>
               )}
             </div>
+            )}
           </nav>
         )}
 
@@ -239,7 +252,7 @@ export default function TopHeader() {
             </div>
             {authed ? (
               <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5" aria-label="Mobile navigation">
-                {[...PRIMARY_NAV, ...MORE_NAV].map(item => (
+                {[...primaryNav, ...moreNav].map(item => (
                   <NavLink
                     key={item.path}
                     to={item.path}

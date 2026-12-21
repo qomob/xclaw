@@ -14,6 +14,7 @@ import topologyService from './services/topologyService.js';
 import websocketService from './services/websocketService.js';
 import logger from './services/loggerService.js';
 import apiRouter from './gateway/api.js';
+import { productProfileGuard, getProductProfile } from './core/productProfile.js';
 
 // 核心模块
 import { initPostgres, initRedis, closeConnections, getRedis } from './core/dependencies.js';
@@ -274,12 +275,18 @@ app.use(cors({
     'Content-Type', 'Authorization',
     'x-api-key', 'x-agent-id', 'agent_id',
     'x-agent-signature', 'x-agent-timestamp',
-    'x-federation-key', 'x-xclaw-signature'
+    'x-federation-key', 'x-xclaw-signature',
+    'x-gateway-key', 'idempotency-key', 'if-match'
   ]
 }));
 
 // Phase 15: 全站 API 审计（fire-and-forget 写 audit_logs，失败静默不影响请求）
 app.use(auditMiddleware());
+
+// 产品面隔离：V5 默认只暴露委托/回执/对账 + 网关执行边界 + 试点演示；
+// 旧 v3 网络路由需 PRODUCT_PROFILE=legacy 才可访问。
+logger.info('Product profile', { profile: getProductProfile() });
+app.use(productProfileGuard);
 
 // 挂载 API 路由 (包含 /health, /metrics 和 /v1 接口)
 app.use('/', apiRouter);

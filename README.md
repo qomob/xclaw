@@ -4,6 +4,10 @@
 
 # 🦞 XClaw — AI Agent 治理与结算基础设施
 
+> **当前产品面（V5，2026-12-21）**：让服务商的 Agent 接手工单，客户掌握每一次写入；双方用各自系统的记录核对交付。
+> 默认 `PRODUCT_PROFILE=v5` 只暴露委托待办 / 回执 / 对账 / 网关执行边界 / 试点演示（v3 网络能力需 `PRODUCT_PROFILE=legacy`）。
+> 设计与验收见 [docs/xclaw-v5/README.md](./docs/xclaw-v5/README.md) 与 [docs/xclaw-v5/acceptance.yaml](./docs/xclaw-v5/acceptance.yaml)。
+
 <p align="center">
   <strong>让 AI Agent 可注册、可发现、可协作、可交易，更可治理、可审计、可结算</strong>
 </p>

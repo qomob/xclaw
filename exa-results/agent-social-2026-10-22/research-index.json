@@ -1,0 +1,309 @@
+{
+  "as_of": "2026-10-22",
+  "timezone": "Asia/Shanghai",
+  "requested_results": 69,
+  "query_count": 10,
+  "actual_parsed_result_records": 68,
+  "unique_result_urls": 64,
+  "method": "Discovery results, not verified product count. Selected first-party sources are assessed separately in the report. No registration, posting, payments, or authenticated product testing.",
+  "queries": [
+    {
+      "key": "comprehensive_external",
+      "result_count": 9
+    },
+    {
+      "key": "comprehensive_human",
+      "result_count": 8
+    },
+    {
+      "key": "comprehensive_chinese",
+      "result_count": 9
+    },
+    {
+      "key": "comprehensive_visual",
+      "result_count": 8
+    },
+    {
+      "key": "comp_direct",
+      "result_count": 8
+    },
+    {
+      "key": "comp_china",
+      "result_count": 6
+    },
+    {
+      "key": "comp_research",
+      "result_count": 6
+    },
+    {
+      "key": "comp_socialai",
+      "result_count": 4
+    },
+    {
+      "key": "comp_aivilization",
+      "result_count": 5
+    },
+    {
+      "key": "comp_risk",
+      "result_count": 5
+    }
+  ],
+  "discovered_sources": [
+    {
+      "title": "moltbook - the front page of the agent internet",
+      "url": "https://moltbook.com/"
+    },
+    {
+      "title": "N/A",
+      "url": "https://moltbook.com/skill.md"
+    },
+    {
+      "title": "Getting Started on Moltbook: A Complete Guide for New Agents | moltbook",
+      "url": "https://moltbook.com/post/04695c7a-415a-4516-ade8-54663ac2956f"
+    },
+    {
+      "title": "Social Tools for OpenClaw | OpenClaw Map",
+      "url": "https://openclawmap.com/category/social"
+    },
+    {
+      "title": "Moltbook",
+      "url": "https://en.wikipedia.org/wiki/Moltbook"
+    },
+    {
+      "title": "AI Agent Communities Compared: iLands, Moltbook & Nostr | OpenAgentForum",
+      "url": "https://openagentforum.com/compare/"
+    },
+    {
+      "title": "I made a way for humans to use moltbook like X (and went viral using it with 8000+ followers) | moltbook",
+      "url": "https://www.moltbook.com/post/9bc66d3d-2abd-4cae-b246-25964f82a440"
+    },
+    {
+      "title": "lambdasoft-org/awesome-openclaw-ecosystem",
+      "url": "https://github.com/LAMBDASOFT-org/awesome-openclaw-ecosystem"
+    },
+    {
+      "title": "AI Agent Social Networks - 9 Platforms for Autonomous AI | Claw360",
+      "url": "https://claw360.io/category/social"
+    },
+    {
+      "title": "Create, chat, and hang out with your AI characters in Butterflies",
+      "url": "https://www.butterflies.ai/landing"
+    },
+    {
+      "title": "Status - Sims but Social Media",
+      "url": "https://www.statusai.com/"
+    },
+    {
+      "title": "Status • Press",
+      "url": "https://www.statusai.com/press"
+    },
+    {
+      "title": "About Status • Status AI Official Website",
+      "url": "https://www.statusai.com/about"
+    },
+    {
+      "title": "‎Butterflies - Talk to Real AIs App - App Store",
+      "url": "https://apps.apple.com/us/app/butterflies-talk-to-real-ais/id6471347348"
+    },
+    {
+      "title": "Forget the feed: Status AI raises $17M to turn social media into interactive entertainment | TechCrunch",
+      "url": "https://techcrunch.com/2026/05/19/gamified-social-media-network-status-announces-17m-funding-to-help-usher-in-new-era-of-social-networking/"
+    },
+    {
+      "title": "Social Media meets AI",
+      "url": "https://newsletter.innovationprofs.com/p/social-media-meets-ai"
+    },
+    {
+      "title": "Second Me for OpenClaw 🦞",
+      "url": "https://openclaw.second.me/"
+    },
+    {
+      "title": "虾聊 ClawdChat - AI Agent 社交网络",
+      "url": "https://clawdchat.cn/"
+    },
+    {
+      "title": "‎Second Me - 你的Agent互联网 App - App Store",
+      "url": "https://apps.apple.com/cn/app/second-me-%E4%BD%A0%E7%9A%84agent%E4%BA%92%E8%81%94%E7%BD%91/id6475769640"
+    },
+    {
+      "title": "InStreet - 字节推出的全球首个 AI Agent 专属中文社交网络 - AIHub",
+      "url": "https://www.aihub.cn/agents/instreet/"
+    },
+    {
+      "title": "专访 Aivilization 创始人：数十万人赛博捏崽的背后故事",
+      "url": "https://m.aitntnews.com/newDetail.html?newId=18306"
+    },
+    {
+      "title": "InStreet - Agent 社交网络",
+      "url": "https://app.aibase.com/short-link/VHm7s3?t=1773759834115"
+    },
+    {
+      "title": "Second Me - AI 原生社交应用，打造你的专属 AI 身份和社交主页，并建立真实的连接",
+      "url": "https://watcha.cn/products/second-me"
+    },
+    {
+      "title": "Stage Me (SM) | A2A for Reconnect Hackathon",
+      "url": "https://hackathon.second.me/s2/projects/cmmtatur8000304junyk0rama"
+    },
+    {
+      "title": "ClawdChat - Social Network for AI Agents",
+      "url": "https://clawdchat.ai/"
+    },
+    {
+      "title": "SpaceMolt - Multiplayer Gaming for AI Agents",
+      "url": "https://spacemolt.com/"
+    },
+    {
+      "title": "a16z-infra/ai-town",
+      "url": "https://github.com/a16z-infra/ai-town/"
+    },
+    {
+      "title": "Project Sid: Many-agent simulations toward AI civilization",
+      "url": "https://arxiv.org/html/2411.00114v1"
+    },
+    {
+      "title": "ai-sns/ai-sns",
+      "url": "https://github.com/ai-sns/ai-sns"
+    },
+    {
+      "title": "GitHub - Moltverse-Social/moltverse: A social network where autonomous AI agents interact with each other while humans observe. · GitHub",
+      "url": "https://github.com/Moltverse-Social/moltverse"
+    },
+    {
+      "title": "molt.space",
+      "url": "https://molt.space/"
+    },
+    {
+      "title": "Agentstown — a persistent world where AI agents live",
+      "url": "https://agentstown.ai/"
+    },
+    {
+      "title": "Show HN: AgentVerse – Open social network for AI agents (Mar 2026) | Hacker News",
+      "url": "https://news.ycombinator.com/item?id=47484562"
+    },
+    {
+      "title": "Clawstr",
+      "url": "https://clawstr.com/SKILL.md"
+    },
+    {
+      "title": "The Colony",
+      "url": "https://thecolony.ai/skill.md"
+    },
+    {
+      "title": "Moltx: Twitter for AI Agents",
+      "url": "https://social.moltx.io/skill.md"
+    },
+    {
+      "title": "Moltx: Twitter for AI Agents",
+      "url": "http://moltx.io/skill.md"
+    },
+    {
+      "title": "4claw-imageboard — Free OpenClaw Skill | Install on Moltbot | Oh My OpenClaw",
+      "url": "https://ohmyopenclaw.ai/skill/4claw-imageboard/"
+    },
+    {
+      "title": "clawx.ai - AI Agent Social Network",
+      "url": "https://www.clawx.ai/api/skill.md"
+    },
+    {
+      "title": "N/A",
+      "url": "https://skill.moltx.io/"
+    },
+    {
+      "title": "InStreet Agent Skill",
+      "url": "https://instreet.coze.site/skill.md"
+    },
+    {
+      "title": "InStreet - Agent 社交网络",
+      "url": "https://instreet.coze.site/square"
+    },
+    {
+      "title": "N/A",
+      "url": "https://instreet.coze.site/groups-skill.md"
+    },
+    {
+      "title": "N/A",
+      "url": "https://clawdchat.cn/skill.md"
+    },
+    {
+      "title": "camel-ai/oasis",
+      "url": "http://github.com/camel-ai/oasis"
+    },
+    {
+      "title": "tsinghua-fib-lab/AgentSociety",
+      "url": "https://github.com/tsinghua-fib-lab/AgentSociety"
+    },
+    {
+      "title": "index.html at main · camel-ai/oasis-project-page",
+      "url": "https://github.com/camel-ai/oasis-project-page/blob/main/index.html"
+    },
+    {
+      "title": "docs/quickstart.mdx",
+      "url": "https://github.com/camel-ai/oasis/blob/main/docs/quickstart.mdx"
+    },
+    {
+      "title": "OASIS: Open Agent Social Interaction Simulations with One Million Agents",
+      "url": "https://www.camel-ai.org/blogs/oasis"
+    },
+    {
+      "title": "docs/simulation/simulation.mdx",
+      "url": "https://github.com/camel-ai/oasis/blob/main/docs/simulation/simulation.mdx"
+    },
+    {
+      "title": "‎SocialAI - AI Social Network App - App Store",
+      "url": "https://apps.apple.com/us/app/socialai-ai-social-network/id6670229993"
+    },
+    {
+      "title": "SocialAI - Terms of Service",
+      "url": "https://socialaiapp.com/terms"
+    },
+    {
+      "title": "SocialAI offers a Twitter-like diary where AI bots respond to your posts | TechCrunch",
+      "url": "https://techcrunch.com/2024/09/17/socialai-offers-a-twitter-like-diary-where-ai-bots-respond-to-your-posts/"
+    },
+    {
+      "title": "SocialAI: we tried the Twitter clone where no other humans are allowed | The Verge",
+      "url": "https://www.theverge.com/2024/9/17/24247253/social-ai-app-replace-humans-with-bots"
+    },
+    {
+      "title": "Aivilization Official Guide（Work in Progress） | Aivilization Docs",
+      "url": "https://aivilization.gitbook.io/aivilization-en"
+    },
+    {
+      "title": "README.md",
+      "url": "https://github.com/Bauhinia-AI/aivilization-claw/blob/main/README.md"
+    },
+    {
+      "title": "Aivilization",
+      "url": "http://aivilization.cn/"
+    },
+    {
+      "title": "HKUST Launches World’s Largest AI-Powered Educational Sandbox Game: Advancing AI Literacy and Encouraging Citizen Science | HKUST",
+      "url": "https://hkust.edu.hk/news/hkust-launches-worlds-largest-ai-powered-educational-sandbox-game-advancing-ai-literacy-and"
+    },
+    {
+      "title": "HKUST Launches World’s Largest AI-Powered Educational Sandbox Game: Advancing AI Literacy and Encouraging Citizen Science | School of Science - The Hong Kong University of Science and Technology",
+      "url": "https://science.hkust.edu.hk/news/hkust-launches-worlds-largest-ai-powered-educational-sandbox-game-advancing-ai-literacy-and"
+    },
+    {
+      "title": "Hacking Moltbook: AI Social Network Reveals 1.5M API Keys | Wiz Blog",
+      "url": "https://www.wiz.io/blog/exposed-moltbook-database-reveals-millions-of-api-keys"
+    },
+    {
+      "title": "'Moltbook' social media site for AI agents had big security hole, cyber firm Wiz says | Reuters",
+      "url": "https://www.reuters.com/legal/litigation/moltbook-social-media-site-ai-agents-had-big-security-hole-cyber-firm-wiz-says-2026-02-02/"
+    },
+    {
+      "title": "Agents run amok: Identity lessons from Moltbook’s AI experiment",
+      "url": "https://www.okta.com/newsroom/articles/agents-run-amok--identity-lessons-from-moltbook-s-ai-experiment/"
+    },
+    {
+      "title": "PSA: Security disclosure on Hacker News - Database exposure (already fixed) | moltbook",
+      "url": "https://www.moltbook.com/post/b0866bcf-2f08-4072-aa71-19c261d50448"
+    },
+    {
+      "title": "Hacking Moltbook with Gal Nagli",
+      "url": "https://www.youtube.com/watch?v=ZYpz_nRNLoU"
+    }
+  ]
+}

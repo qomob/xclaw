@@ -687,10 +687,12 @@ export async function deletePolicy(policyId, { ownerId = null, isAdmin = false }
 // ============================================
 // 预算与限额
 // ============================================
-async function reserveBudget(clientId, cost) {
+
+// 事务内原语：接受同一个 pg.Client/pool，供委托执行路径与旧 callTool 共用。
+// 新委托路径必须在自己的事务里调用这些函数，不能再经由旧入口二次预扣。
+export async function reserveBudgetWith(db, clientId, cost) {
   if (!cost || cost <= 0) return { ok: true };
-  const pg = getPostgres();
-  const { rows } = await pg.query(
+  const { rows } = await db.query(
     `UPDATE gateway_clients
      SET budget_used = budget_used + $2, updated_at = NOW()
      WHERE id = $1 AND (budget_limit = 0 OR budget_used + $2 <= budget_limit)
@@ -701,14 +703,45 @@ async function reserveBudget(clientId, cost) {
   return { ok: true, budget_limit: num(rows[0].budget_limit), budget_used: num(rows[0].budget_used) };
 }
 
+export async function refundBudgetWith(db, clientId, cost) {
+  if (!cost || cost <= 0) return;
+  await db.query(
+    'UPDATE gateway_clients SET budget_used = GREATEST(0, budget_used - $2), updated_at = NOW() WHERE id = $1',
+    [clientId, cost]
+  );
+}
+
+// 审批领取：approved → executing 的唯一放行门（事务内调用，与效果创建同事务）。
+export async function claimApprovalWith(db, approvalId, clientId) {
+  const { rows } = await db.query(
+    `UPDATE gateway_approvals
+     SET status = 'executing', claimed_at = NOW()
+     WHERE id = $1 AND client_id = $2 AND status = 'approved'
+       AND expires_at IS NOT NULL AND expires_at > NOW()
+     RETURNING id`,
+    [approvalId, clientId]
+  );
+  return rows[0] || null;
+}
+
+// 预算不足时退回领取，让审批保持 approved 可重试。
+export async function releaseApprovalClaimWith(db, approvalId) {
+  await db.query(
+    `UPDATE gateway_approvals SET status = 'approved', claimed_at = NULL
+     WHERE id = $1 AND status = 'executing'`,
+    [approvalId]
+  );
+}
+
+async function reserveBudget(clientId, cost) {
+  if (!cost || cost <= 0) return { ok: true };
+  return reserveBudgetWith(getPostgres(), clientId, cost);
+}
+
 async function refundBudget(clientId, cost) {
   if (!cost || cost <= 0) return;
   try {
-    const pg = getPostgres();
-    await pg.query(
-      'UPDATE gateway_clients SET budget_used = GREATEST(0, budget_used - $2), updated_at = NOW() WHERE id = $1',
-      [clientId, cost]
-    );
+    await refundBudgetWith(getPostgres(), clientId, cost);
   } catch (error) {
     logger.warn('[Gateway] refundBudget failed', { error: error.message, clientId, cost });
   }
@@ -1029,26 +1062,15 @@ export async function callTool(client, { serverId, toolName, params = {}, idempo
     if (approval) {
       // 7a. 审批路径：先原子领取（approved → executing），领取是唯一放行门。
       //     并发重放同一 approval_id 只有一个领取成功，其余直接拒绝、不产生任何预算动作。
-      const claimed = await pg.query(
-        `UPDATE gateway_approvals
-         SET status = 'executing', claimed_at = NOW()
-         WHERE id = $1 AND client_id = $2 AND status = 'approved'
-           AND expires_at IS NOT NULL AND expires_at > NOW()
-         RETURNING id`,
-        [approval.id, client.id]
-      );
-      if (claimed.rows.length === 0) {
+      const claimed = await claimApprovalWith(pg, approval.id, client.id);
+      if (!claimed) {
         return formatResponse(false, null, 'Approval already claimed, used or expired');
       }
       callId = approval.call_id;
       // 领取成功后才预扣预算；预算不足则退回领取（审批保持 approved 可重试），不产生执行
       const budget = await reserveBudget(client.id, cost);
       if (!budget.ok) {
-        await pg.query(
-          `UPDATE gateway_approvals SET status = 'approved', claimed_at = NULL
-           WHERE id = $1 AND status = 'executing'`,
-          [approval.id]
-        );
+        await releaseApprovalClaimWith(pg, approval.id);
         const row = await insertDeniedCall({
           client,
           serverId,

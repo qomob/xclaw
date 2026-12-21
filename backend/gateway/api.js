@@ -2863,6 +2863,12 @@ import pilotRoutes from './pilotRoutes.js';
 router.use(pilotRoutes);
 
 // ============================================
+// V5 委托记录（跨组织可验证委托）
+// ============================================
+import delegationRoutes from './delegationRoutes.js';
+router.use(delegationRoutes);
+
+// ============================================
 // A2A 协议路由 (Phase 11)
 // ============================================
 import a2aRoutes from './a2aRoutes.js';

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import RealtimeProvider from './components/RealtimeProvider';
 import { useThemeStore } from './store/useThemeStore';
 import { getToken } from './utils/api';
 import AppShell from './components/layout/AppShell';
 import ErrorBoundary from './components/ErrorBoundary';
 import NetworkOverview from './pages/NetworkOverview';
+import { isV5Profile } from './productProfile';
 import 'tailwindcss/tailwind.css';
 
 const AgentCenter = lazy(() => import('./pages/AgentCenter'));
@@ -18,6 +19,10 @@ const GatewayPage = lazy(() => import('./pages/GatewayPage'));
 const SecurityPage = lazy(() => import('./pages/SecurityPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const MorePage = lazy(() => import('./pages/MorePage'));
+const WorkbenchPage = lazy(() => import('./console/WorkbenchPage'));
+const DelegationDetailPage = lazy(() => import('./console/DelegationDetailPage'));
+const StatementsPage = lazy(() => import('./console/StatementsPage'));
+const AgreementsPage = lazy(() => import('./console/AgreementsPage'));
 
 function LazyPage({ children }: { children: React.ReactNode }) {
   return (
@@ -74,17 +79,30 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route element={<AppShell />}>
-              <Route path="/" element={<ErrorBoundary><NetworkOverview /></ErrorBoundary>} />
-              <Route path="/agents" element={<ProtectedRoute><ErrorBoundary><LazyPage><AgentCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/skills" element={<ProtectedRoute><ErrorBoundary><LazyPage><SkillMarket /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/tasks" element={<ProtectedRoute><ErrorBoundary><LazyPage><TaskCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/finance" element={<ProtectedRoute><ErrorBoundary><LazyPage><FinanceCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/social" element={<ProtectedRoute><ErrorBoundary><LazyPage><SocialGraphPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/protocols" element={<ProtectedRoute><ErrorBoundary><LazyPage><ProtocolsPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/gateway" element={<ProtectedRoute><ErrorBoundary><LazyPage><GatewayPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/security" element={<ProtectedRoute><ErrorBoundary><LazyPage><SecurityPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/admin" element={<ProtectedRoute><ErrorBoundary><LazyPage><AdminPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
-              <Route path="/more" element={<ProtectedRoute><ErrorBoundary><LazyPage><MorePage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+              {isV5Profile ? (
+                <>
+                  <Route path="/" element={<ProtectedRoute><ErrorBoundary><LazyPage><WorkbenchPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/delegations/:id" element={<ProtectedRoute><ErrorBoundary><LazyPage><DelegationDetailPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/statements" element={<ProtectedRoute><ErrorBoundary><LazyPage><StatementsPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/agreements" element={<ProtectedRoute><ErrorBoundary><LazyPage><AgreementsPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/gateway" element={<ProtectedRoute><ErrorBoundary><LazyPage><GatewayPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </>
+              ) : (
+                <>
+                  <Route path="/" element={<ErrorBoundary><NetworkOverview /></ErrorBoundary>} />
+                  <Route path="/agents" element={<ProtectedRoute><ErrorBoundary><LazyPage><AgentCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/skills" element={<ProtectedRoute><ErrorBoundary><LazyPage><SkillMarket /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/tasks" element={<ProtectedRoute><ErrorBoundary><LazyPage><TaskCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/finance" element={<ProtectedRoute><ErrorBoundary><LazyPage><FinanceCenter /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/social" element={<ProtectedRoute><ErrorBoundary><LazyPage><SocialGraphPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/protocols" element={<ProtectedRoute><ErrorBoundary><LazyPage><ProtocolsPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/gateway" element={<ProtectedRoute><ErrorBoundary><LazyPage><GatewayPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/security" element={<ProtectedRoute><ErrorBoundary><LazyPage><SecurityPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/admin" element={<ProtectedRoute><ErrorBoundary><LazyPage><AdminPage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                  <Route path="/more" element={<ProtectedRoute><ErrorBoundary><LazyPage><MorePage /></LazyPage></ErrorBoundary></ProtectedRoute>} />
+                </>
+              )}
             </Route>
           </Routes>
         </BrowserRouter>
