@@ -1,12 +1,11 @@
-# 运行时使用的 Node 主版本必须与 CI（20.20.2）和 .nvmrc 一致。
-# 这里用浮动 tag node:20-slim：Docker Hub 不为已 EOL 的线保留精确补丁 tag，
-# 写死 20.20.2 会导致构建失败。精确版本控制由 .nvmrc 与 CI setup-node 负责。
+# 运行时使用的 Node 主版本必须与 CI（24）和 .nvmrc 一致。
+# 这里用浮动 tag node:24-slim：精确补丁版本控制由 .nvmrc 与 CI setup-node 负责。
 #
-# 已知风险：Node 20（Iron）最后一个补丁是 2026-03-24 的 20.20.2，此后不再有安全更新，
-# 当前运行时已停止维护。升级到 Node 24（Krypton LTS）是必须做的，
-# 但要与依赖引擎约束一起验证（vitest/jsdom/undici 的新版都要求 Node >=22）。
-# 升级步骤见 docs/deploy-hardening.md「Node 运行时升级」。
-FROM node:20-slim
+# 2026-12-23 已从 EOL 的 Node 20 升级到 Node 24（Krypton LTS）。
+# node:24-slim 基于 Debian 12 (bookworm)，apt 安装的 postgresql-client 仍是 15，
+# 与线上 PG15 数据目录及 pg_dump 主版本校验匹配。
+# 升级记录见 docs/deploy-hardening.md「Node 运行时」。
+FROM node:24-slim
 
 # PostgreSQL 客户端来自 Debian 仓库（当前为 postgresql-client-15）。
 #

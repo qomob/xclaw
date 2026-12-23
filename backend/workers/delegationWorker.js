@@ -5,6 +5,8 @@
 // 环境变量：
 //   DELEGATION_WORKER_INTERVAL_MS（默认 2000）
 //   DELEGATION_WORKER_BATCH（默认 10）
+//   DELEGATION_WORKER_HEARTBEAT_FILE（默认 /tmp/xclaw-delegation-worker.heartbeat）
+import fs from 'node:fs';
 import { getPostgres, initPostgres, closeConnections } from '../core/dependencies.js';
 import logger from '../services/loggerService.js';
 import { executeDelegation } from '../domains/execution/executor.js';
@@ -247,19 +249,32 @@ export async function runOnce({ limit = 10, inboxLimit = 20, sweepLimit = 20, ex
 let timer = null;
 let running = false;
 
+const HEARTBEAT_FILE = process.env.DELEGATION_WORKER_HEARTBEAT_FILE || '/tmp/xclaw-delegation-worker.heartbeat';
+
+function writeHeartbeat() {
+  try {
+    fs.writeFileSync(HEARTBEAT_FILE, String(Date.now()));
+  } catch (error) {
+    logger.warn('[DelegationWorker] heartbeat write failed', { error: error.message });
+  }
+}
+
 export function startDelegationWorker({ intervalMs = Number(process.env.DELEGATION_WORKER_INTERVAL_MS || 2000) } = {}) {
   if (timer) return timer;
   timer = setInterval(async () => {
     if (running) return;
     running = true;
+    writeHeartbeat();
     try {
       await runOnce({ limit: Number(process.env.DELEGATION_WORKER_BATCH || 10) });
     } catch (error) {
       logger.error('[DelegationWorker] tick failed', { error: error.message });
     } finally {
+      writeHeartbeat();
       running = false;
     }
   }, intervalMs);
+  writeHeartbeat();
   return timer;
 }
 

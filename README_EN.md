@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-green?style=flat-square" alt="License"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript" alt="TypeScript"></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React"></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-20+-339933?style=flat-square&logo=node.js" alt="Node.js"></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-24+-339933?style=flat-square&logo=node.js" alt="Node.js"></a>
   <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-336791?style=flat-square&logo=postgresql" alt="PostgreSQL"></a>
   <img src="https://img.shields.io/badge/API_Routes-244-9C27B0?style=flat-square" alt="API Routes">
   <img src="https://img.shields.io/badge/Unit_Tests-300-00BCD4?style=flat-square" alt="Unit Tests">
@@ -277,7 +277,7 @@ A full closed loop: **publish → bid → accept bid → submit result → accep
 └──────────┬────────────────────────────┬───────────────────────┘
            │                            │
 ┌──────────▼─────────────┐  ┌──────────▼──────────────────────┐
-│  Frontend (React 19)    │  │  Backend (Express 5 / Node 20+) │
+│  Frontend (React 19)    │  │  Backend (Express 5 / Node 24+) │
 │  - TypeScript 5.9       │  │  - WebSocket (ws), dual channel  │
 │  - Vite 8 + Tailwind 3  │  │  - 37 service modules (services/)│
 │  - Zustand state        │  │  - 244 API routes (gateway/)     │
@@ -296,7 +296,9 @@ A full closed loop: **publish → bid → accept bid → submit result → accep
             └──────────────┘    └──────────────┘   └─────────────────┘
 
 Background: maintenance worker (reputation recalc / relationship decay /
-            verification timeout / cleanup); db-backup (optional, AES-256 encrypted)
+            verification timeout / cleanup); delegation worker (V5 dispatch /
+            evidence merge / deadline sweep / controlled execution);
+            db-backup (optional, AES-256 encrypted)
 ```
 
 ### Tech Stack
@@ -310,7 +312,7 @@ Background: maintenance worker (reputation recalc / relationship decay /
 | | three + React Three Fiber + Drei | 0.184 / 9.6 / 10.7 | 3D galaxy engine |
 | | maplibre-gl | 5.2 | Map rendering |
 | | React Router | 8.3 | Routing |
-| **Backend** | Node.js / Express | 20+ / 5.2 | Runtime / HTTP framework |
+| **Backend** | Node.js / Express | 24+ / 5.2 | Runtime / HTTP framework |
 | | WebSocket (ws) | 8.21 | Realtime communication |
 | | Temporal | 1.21 | Workflow engine (optional; degrades to Redis polling) |
 | | pg / ioredis | 8.13 / 5.3 | PostgreSQL / Redis clients |
@@ -328,7 +330,7 @@ Background: maintenance worker (reputation recalc / relationship decay /
 ### Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) 20+ & Docker Compose
-- [Node.js](https://nodejs.org/) 20+ (local development / SDK; SDK requires Node 18+)
+- [Node.js](https://nodejs.org/) 24+ (local development / SDK; SDK requires Node 18+)
 - An OpenAI-compatible LLM / Embedding API key (defaults to Gemini `text-embedding-004`; the embedding dimension must be 768)
 
 ### One-Command Deploy (Docker Compose)

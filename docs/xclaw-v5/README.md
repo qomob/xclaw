@@ -167,3 +167,11 @@ XClaw 每月贡献 = 当期合同服务对应的软件与支持对价 − 部署
 
 项目经理先拿这张表与真实双方签定试验边界。研发从[技术文档中的最小交付](development.md)开始。上轮本地实测证明原市场能用赠额完成两单，模拟超时也能计入复购，且在预置已审核技能的测试中 CSV 校验被派给 Echo。上述实验证明计量与匹配需要修正，没有提供生产活跃度、收入或客户意愿的证据。
 
+---
+
+## 5. 部署与灰度状态（2026-12-23）
+
+- `docker-compose.yml` 已包含常驻 `delegation-worker`（领取 `dl_outbox`、归并证据、到期巡检并驱动受控写入），并与 backend 共用 V5 签名/连接器/网关变量；缺少它时委托链路不会前进。
+- 产品面支持分阶段发布：`PRODUCT_PROFILE`（后端）与 `VITE_PRODUCT_PROFILE`（前端构建期）默认 `v5`；灰度期两者同时设为 `legacy` 保持旧 v3 站点，确认后再一起切换。
+- 切换 `v5` 前仍需完成：配置 `DELEGATION_SIGNING_KEY*`（生产必须签名）、`DELEGATION_OIDC_*`（或明确接受过渡鉴权）、客户连接器与工作约定；并取得真实双方签认与试点范围。`REAL_FUNDS_ENABLED` / `PILOT_TICKET_ENABLED` 保持 `false`。
+

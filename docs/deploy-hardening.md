@@ -41,6 +41,8 @@
 
 > Dockerfile 仍用浮动 tag `node:20-slim`。实测 Docker Hub 不保留 EOL 线的精确补丁 tag（`node:20.20.2-slim` 不存在），写死会导致构建失败。精确版本控制交给 `.nvmrc` 与 CI。
 
+> **2026-12-23 已执行升级**：`.nvmrc` → `24`，CI 两处 `node-version` → `24`，两个 `engines` → `>=24.0.0`，`backend/Dockerfile` 与 `frontend/Dockerfile` 构建阶段 → `node:24-slim`（实测为 Debian 12 bookworm，`postgresql-client` 15.20，与现网 PG15 及 `pg_dump` 主版本校验一致）。本地 Node 24 下后端 37 套 / 470 项单测、lint 0 errors，前端类型检查 / 8 项测试 / 构建通过。
+
 ### 1.3 Node 运行时升级步骤（Node 24）
 
 升级必须与依赖引擎约束一起做——历史上 `vitest@5` / `jsdom@30` / `undici@8` 都要求 Node ≥22，前端曾因此降级。

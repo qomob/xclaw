@@ -35,8 +35,11 @@ services:
       - FEDERATION_PATH_PREFIX=${FEDERATION_PATH_PREFIX:-/api}
       - CORS_ORIGINS=${CORS_ORIGINS:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
+      # 产品面（v5 默认；灰度/兼容 v3 路由时显式设 legacy）
+      - PRODUCT_PROFILE=${PRODUCT_PROFILE:-v5}
       # 可观测性：告警 Webhook / 告警周期 / 指标快照周期
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_ALLOW_PRIVATE=${ALERT_WEBHOOK_ALLOW_PRIVATE:-false}
       - ALERT_CHECK_INTERVAL=${ALERT_CHECK_INTERVAL:-60000}
       - ALERT_COOLDOWN_MS=${ALERT_COOLDOWN_MS:-600000}
       - METRICS_SNAPSHOT_INTERVAL=${METRICS_SNAPSHOT_INTERVAL:-60000}
@@ -65,8 +68,9 @@ services:
       - PILOT_TICKET_ENABLED=${PILOT_TICKET_ENABLED:-false}
       - PILOT_TICKET_WEBHOOK_SECRET=${PILOT_TICKET_WEBHOOK_SECRET:-}
       - PILOT_SYNC_INTERVAL_MS=${PILOT_SYNC_INTERVAL_MS:-5000}
-      # Gateway 默认动作（生产建议 deny）与审批/恢复参数
-      - GATEWAY_DEFAULT_ACTION=${GATEWAY_DEFAULT_ACTION:-allow}
+      # Gateway 默认动作（fail-closed 默认 deny；如沿用旧放行行为需显式设 allow）
+      # 与审批/恢复参数
+      - GATEWAY_DEFAULT_ACTION=${GATEWAY_DEFAULT_ACTION:-deny}
       - GATEWAY_APPROVAL_TTL_SECONDS=${GATEWAY_APPROVAL_TTL_SECONDS:-3600}
       - GATEWAY_CALL_STALE_SECONDS=${GATEWAY_CALL_STALE_SECONDS:-600}
       - GATEWAY_RECOVERY_SWEEP_MS=${GATEWAY_RECOVERY_SWEEP_MS:-60000}
@@ -76,6 +80,21 @@ services:
       - AUTOLOOP_SOURCE_NAME=${AUTOLOOP_SOURCE_NAME:-xclaw}
       - AUTOLOOP_SOURCE_KEY=${AUTOLOOP_SOURCE_KEY:-}
       - AUTOLOOP_OWNER_KEY=${AUTOLOOP_OWNER_KEY:-}
+      # V5 委托：回执签名 / 客户连接器 / OIDC 身份（未配置时签名关闭、OIDC 走过渡方案）
+      - DELEGATION_SIGNING_KEY=${DELEGATION_SIGNING_KEY:-}
+      - DELEGATION_SIGNING_PUBLIC_KEY=${DELEGATION_SIGNING_PUBLIC_KEY:-}
+      - DELEGATION_SIGNING_KEY_ID=${DELEGATION_SIGNING_KEY_ID:-}
+      - DELEGATION_CONNECTOR_URL=${DELEGATION_CONNECTOR_URL:-}
+      - DELEGATION_CONNECTOR_TOKEN=${DELEGATION_CONNECTOR_TOKEN:-}
+      - DELEGATION_OIDC_ISSUER=${DELEGATION_OIDC_ISSUER:-}
+      - DELEGATION_OIDC_JWKS_URI=${DELEGATION_OIDC_JWKS_URI:-}
+      - DELEGATION_OIDC_JWKS_JSON=${DELEGATION_OIDC_JWKS_JSON:-}
+      - DELEGATION_SESSION_AUDIENCE=${DELEGATION_SESSION_AUDIENCE:-xclaw-console}
+      - DELEGATION_WORKLOAD_AUDIENCE=${DELEGATION_WORKLOAD_AUDIENCE:-xclaw-source}
+      - DELEGATION_ORG_ID=${DELEGATION_ORG_ID:-}
+      - DELEGATION_ORG_ALIASES=${DELEGATION_ORG_ALIASES:-}
+      - DELEGATION_ALLOWED_SOURCES=${DELEGATION_ALLOWED_SOURCES:-}
+      - DELEGATION_OIDC_ALGS=${DELEGATION_OIDC_ALGS:-}
       - WITHDRAWAL_EXECUTOR_TIMEOUT=${WITHDRAWAL_EXECUTOR_TIMEOUT:-30000}
       # IP 地理定位（可选）
       - MAXMIND_LICENSE_KEY=${MAXMIND_LICENSE_KEY:-}
@@ -107,13 +126,18 @@ services:
         max-size: "50m"
         max-file: "5"
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8081/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f \"http://localhost:8081/health?ready=1\" || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 60s
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        # 灰度期可设 VITE_PRODUCT_PROFILE=legacy，与后端 PRODUCT_PROFILE 保持一致
+        VITE_PRODUCT_PROFILE: ${VITE_PRODUCT_PROFILE:-v5}
     container_name: xclaw-frontend
     restart: unless-stopped
     ports:
@@ -185,6 +209,61 @@ services:
         max-size: "20m"
         max-file: "3"
 
+  # V5 委托后台 worker：领取 dl_outbox、归并证据、到期巡检并驱动受控写入执行器
+  # 必须常驻；缺少该服务时委托链路不会派发/核对/过期，只能手工写入。
+  delegation-worker:
+    build: ./backend
+    container_name: xclaw-delegation-worker
+    restart: unless-stopped
+    entrypoint: ["node", "workers/delegationWorker.js"]
+    # 覆盖 backend 镜像继承的 HTTP 探针：worker 无 HTTP 端口，改读每轮 tick 刷新的心跳文件。
+    # 超过 2 分钟未刷新视为卡死（正常 tick 间隔 2s）。
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs');const p=process.env.DELEGATION_WORKER_HEARTBEAT_FILE||'/tmp/xclaw-delegation-worker.heartbeat';const t=fs.statSync(p).mtimeMs;if(Date.now()-t>120000)process.exit(1);"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/xclaw
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - DELEGATION_WORKER_INTERVAL_MS=${DELEGATION_WORKER_INTERVAL_MS:-2000}
+      - DELEGATION_WORKER_BATCH=${DELEGATION_WORKER_BATCH:-10}
+      - DELEGATION_WORKER_HEARTBEAT_FILE=/tmp/xclaw-delegation-worker.heartbeat
+      # 回执签名与连接器（与 backend 共用同一套变量）
+      - DELEGATION_SIGNING_KEY=${DELEGATION_SIGNING_KEY:-}
+      - DELEGATION_SIGNING_PUBLIC_KEY=${DELEGATION_SIGNING_PUBLIC_KEY:-}
+      - DELEGATION_SIGNING_KEY_ID=${DELEGATION_SIGNING_KEY_ID:-}
+      - DELEGATION_CONNECTOR_URL=${DELEGATION_CONNECTOR_URL:-}
+      - DELEGATION_CONNECTOR_TOKEN=${DELEGATION_CONNECTOR_TOKEN:-}
+      # 受控写入走网关预算预扣/审批绑定时与 backend 共用同一参数加密密钥
+      - GATEWAY_APPROVAL_TTL_SECONDS=${GATEWAY_APPROVAL_TTL_SECONDS:-3600}
+      - GATEWAY_DEFAULT_ACTION=${GATEWAY_DEFAULT_ACTION:-deny}
+      - GATEWAY_CALL_STALE_SECONDS=${GATEWAY_CALL_STALE_SECONDS:-600}
+      - GATEWAY_RECOVERY_SWEEP_MS=${GATEWAY_RECOVERY_SWEEP_MS:-60000}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      - xclaw-network
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
   # 加密数据库备份（可选服务，显式启用：docker compose --profile backup up -d）
   # 需要 BACKUP_ENCRYPTION_KEY；建议同时配置 BACKUP_UPLOAD_CMD 做异地副本
   db-backup:
@@ -216,6 +295,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       # 备份脚本以脚本位置推算项目根，容器内落盘 /database/backups
