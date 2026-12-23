@@ -17,10 +17,12 @@ FROM node:24-slim
 #   备份前先比较 pg_dump 主版本与服务端主版本，不一致直接失败并给出明确提示，
 #   绝不产出 0 字节"成功"备份。db 主版本与客户端不一致时，
 #   应显式构建匹配版本或在 compose 中固定匹配镜像（见 docker-compose.override.yml）。
+# redis-tools 提供 redis-cli：db-backup 的 Redis 备份脚本依赖 `redis-cli --rdb`。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        openssl curl postgresql-client \
+        openssl curl postgresql-client redis-tools \
     && rm -rf /var/lib/apt/lists/* \
-    && pg_dump --version
+    && pg_dump --version \
+    && redis-cli --version
 
 WORKDIR /app
 

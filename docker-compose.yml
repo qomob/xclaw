@@ -252,6 +252,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # 等 backend 完成 014–019 迁移并就绪后再开始消费 dl_outbox，避免首轮刷缺表错误
+      backend:
+        condition: service_healthy
     deploy:
       resources:
         limits:

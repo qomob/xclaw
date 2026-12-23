@@ -131,6 +131,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build backend image
         run: docker build -t xclaw-backend:ci ./backend
+      - name: Verify backup tooling in backend image
+        run: docker run --rm --entrypoint sh xclaw-backend:ci -c 'pg_dump --version && redis-cli --version'
       - name: Build frontend image (v5)
         run: docker build -t xclaw-frontend:ci ./frontend
       - name: Build frontend image (legacy rollout arg)
