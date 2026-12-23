@@ -32,7 +32,7 @@
     "@temporalio/client": "^1.21.1",
     "@temporalio/worker": "^1.21.1",
     "@temporalio/workflow": "^1.21.1",
-    "axios": "^1.19.0",
+    "axios": "^1.23.0",
     "cors": "^2.8.6",
     "dockerode": "^4.0.12",
     "dotenv": "^17.3.1",
@@ -50,7 +50,7 @@
     "uuid": "^14.0.1",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
-    "ws": "^8.21.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -61,6 +61,7 @@
   "overrides": {
     "body-parser": "^2.3.1",
     "browserslist": "^4.29.0",
+    "cross-spawn": "^7.1.1",
     "fast-uri": "^3.1.6",
     "follow-redirects": "^1.16.2",
     "js-yaml": "^3.15.2"

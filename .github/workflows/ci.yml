@@ -41,6 +41,8 @@ jobs:
       REDIS_HOST: localhost
       REDIS_PORT: 6379
       PORT: 8081
+      # 集成测试覆盖旧 v3 API 面；V5 默认隔离 legacy 路由，这里显式保持 legacy 以回归旧面
+      PRODUCT_PROFILE: legacy
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
