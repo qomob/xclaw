@@ -137,3 +137,5 @@ jobs:
         run: docker build -t xclaw-frontend:ci ./frontend
       - name: Build frontend image (legacy rollout arg)
         run: docker build --build-arg VITE_PRODUCT_PROFILE=legacy -t xclaw-frontend:legacy-ci ./frontend
+      - name: Verify nginx config (frontend image)
+        run: docker run --rm --entrypoint nginx xclaw-frontend:ci -t
